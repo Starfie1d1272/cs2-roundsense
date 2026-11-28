@@ -31,3 +31,6 @@ __pycache__/
 
 # Local generated GSI config
 roundsense.cfg
+
+# Local launch video workspace
+launch-video/

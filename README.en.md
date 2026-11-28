@@ -84,6 +84,19 @@ Example match situations:
 | **CT · $4,850** (standard)      | Auto-buying helmet and running short on utility           | **M4 + Kevlar + 4 grenades** (exact $4,850 spend against AKs)                                   |
 | **CT · $3,450** (loss streak 1) | Spending everything and breaking next round, or saving $0 | **Half-buy cap `≤ $1,300`** (keeps next-round full buy intact), side-by-side with ECO and Force |
 
+### Key Economy Mechanics from Pro Data
+
+Targeted studies on the frozen IEM Cologne Major 2026 corpus directly shaped RoundSense's buy rules:
+
+![Post-pistol split and CT helmet opportunity cost](docs/assets/major-insights-buy-and-helmet.en.png)
+
+![Utility budget tiers, 4th-slot split, and 10k MR3 overtime CT helmet rate](docs/assets/major-insights-utility-and-ot.en.png)
+
+- **Post-pistol split (CT force vs T eco)**: CTs force **80.9%** of the time after losing pistol (then eco R3 to afford a $4,750 defensive AWP + full utility on R4), while T-sides eco **50.2%** thanks to cheaper AKs and the +$600/player bomb plant cash bonus enabling an R3 full buy.
+- **CT helmet skips are about $350 opportunity cost, not "all AKs"**: Even in established rifle rounds, enemies still carry at least one helmet-sensitive gun **51.8%** of the time. Among CTs who skip helmet, **71.3%** finish with `< $350` remaining, and **87.4%** of those spend that margin on smoke, incendiary, or a defuse kit.
+- **Utility scales by budget tier and splits in slot 4**: Without retained grenades, buys follow `$200 Flash → $300 Smoke (82–89% over HE) → $500 Smoke + Flash`. With full utility, CTs lock slot 4 to **HE (94.7%)** for smoke-clearing, while T-sides split **49.8% HE vs 50.2% 2nd Flash** by map; full-budget individual CT defuse kit rate is **43.8%**.
+- **Half-buy caps, no special OT table, and no guessing hidden info**: Half-buys enforce a next-round spend ceiling rather than a rigid weapon template; 10k MR3 overtime follows standard cash and opportunity-cost rules once half resets are tracked; guessing exact enemy cash or adding recent W/L history yields near-zero gain under normal-player GSI, so both are intentionally omitted.
+
 <details>
 <summary>Full cross-event benchmark table (Cologne dev vs Singapore Stage 1 blind test)</summary>
 
