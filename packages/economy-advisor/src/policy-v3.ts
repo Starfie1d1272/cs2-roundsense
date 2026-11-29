@@ -970,15 +970,9 @@ function preserveOption(
 }
 
 function previousPistolOutcome(state: PolicyV3State, side: Side): 'WIN' | 'LOSS' | 'UNKNOWN' {
-  if (state.history.integrity !== 'COMPLETE') return 'UNKNOWN';
-  const previous = state.history.previousRounds.at(-1);
-  if (
-    !previous ||
-    previous.roundNumber !== state.round.number.value! - 1 ||
-    !known(previous.winner)
-  )
-    return 'UNKNOWN';
-  return previous.winner.value === side ? 'WIN' : 'LOSS';
+  const prevLost = resolvePreviousRoundLost(state, side);
+  if (prevLost === 'UNKNOWN') return 'UNKNOWN';
+  return prevLost ? 'LOSS' : 'WIN';
 }
 
 function postPistolWinOptions(

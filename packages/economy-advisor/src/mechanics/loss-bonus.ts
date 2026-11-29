@@ -41,8 +41,7 @@ export function resolveWinNextLossCounter(
 ): number | 'UNKNOWN' {
   const c = Math.max(0, Math.floor(rawCounter));
   if (c <= 1) return 0;
-  if (c === 4) return 2;
-  if (c >= 5) return 3;
+  if (c >= 4) return advanceLossCounter(c, { outcome: 'WIN', prevLost: true });
   if (prevLost === 'UNKNOWN') return 'UNKNOWN';
   return advanceLossCounter(c, { outcome: 'WIN', prevLost });
 }

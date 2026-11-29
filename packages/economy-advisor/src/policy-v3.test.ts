@@ -623,6 +623,28 @@ describe('Policy V3 deterministic core', () => {
     }
   });
 
+  it('recognizes POST_PISTOL winner conversion under PARTIAL integrity when R13 winner is recorded', () => {
+    const r14 = state({
+      round: {
+        ...state().round,
+        number: observed(14),
+        side: observed('CT'),
+        context: observed('POST_PISTOL'),
+      },
+      history: {
+        integrity: 'PARTIAL',
+        previousRounds: [{ roundNumber: 13, winner: observed('CT'), planted: observed(false) }],
+      },
+    });
+    r14.player.money = observed(3800);
+    r14.player.lossIndex = observed(0);
+    const out = recommendPolicyV3(r14);
+    expect(out.options.some((opt) => opt.mode === 'FULL')).toBe(true);
+    expect(
+      out.options.some((opt) => opt.reasons.some((r) => r.code === 'POST_PISTOL_CONVERSION')),
+    ).toBe(true);
+  });
+
   it('propagates a known WIN t+1 money range into t+2', () => {
     const current = state({
       round: { ...state().round, number: observed(5), context: observed('NORMAL') },
