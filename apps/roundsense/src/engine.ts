@@ -40,22 +40,18 @@ export interface AdviceTick {
 
 export function tick(payload: GsiPlayerPayload, opts: EngineOptions): AdviceTick | null {
   const local = isLocalPlayer(payload);
-  // Skip non-local player blocks before tracker.observe so spectating a teammate
-  // never pollutes PolicyStateTracker, while still allowing terminal `over`
-  // payloads (which may omit `player`) to record round outcomes without `player`.
-  if (!local) {
-    if (payload.round?.phase === 'over' && opts.tracker) {
-      opts.tracker.observe(
-        payload.player ? { ...payload, player: undefined } : payload,
-        opts.seq ?? 0,
-        opts.preference,
-        opts.coverage,
-      );
-    }
-    return null;
-  }
+  // Strip `player` on non-local frames so teammate economy/inventory never
+  // pollutes PolicyStateTracker, while still feeding global map/round facts
+  // and real `seq` so spectating does not cause false sequence gaps.
   const tracker = opts.tracker ?? new PolicyStateTracker();
-  const policyState = tracker.observe(payload, opts.seq ?? 0, opts.preference, opts.coverage);
+  const observedPayload = local || !payload.player ? payload : { ...payload, player: undefined };
+  const policyState = tracker.observe(
+    observedPayload,
+    opts.seq ?? 0,
+    opts.preference,
+    opts.coverage,
+  );
+  if (!local) return null;
   const player = payload.player;
   const map = payload.map;
   const state = player?.state;
