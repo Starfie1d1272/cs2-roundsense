@@ -101,7 +101,8 @@ interface RoundEventContext {
   myTeamKills: { tick: number; weapon: string }[];
 }
 
-const LOSS_PAYOUTS = new Set([1400, 1900, 2400, 2900, 3400]);
+const LOSS_PAYOUTS = new Set(RULES.roundRewards.lossBonusByStreak);
+const MIN_LOSS_PAYOUT = Math.min(...RULES.roundRewards.lossBonusByStreak);
 
 function inBuyWindow(midTick: number, ctx: RoundEventContext): boolean {
   if (midTick >= ctx.freezeEndTick && midTick < ctx.freezeEndTick + BUYTIME_TICKS) return true;
@@ -275,7 +276,7 @@ function classifyTransition(
         ruleSource: 'roundRewards.plantBonusT',
       };
     }
-    if (!won && ctx.isT && LOSS_PAYOUTS.has(d - PLANT_LOSS) && d - PLANT_LOSS >= 1400) {
+    if (!won && ctx.isT && LOSS_PAYOUTS.has(d - PLANT_LOSS)) {
       return {
         category: 'compound_exact',
         confidence: 'exact-settlement',
@@ -292,11 +293,7 @@ function classifyTransition(
           ruleSource: 'roundRewards.ctTeamKillReward (independent settlement)',
         };
       }
-      if (
-        !won &&
-        LOSS_PAYOUTS.has(d - CT_SHARED * ctx.tEliminated) &&
-        d - CT_SHARED * ctx.tEliminated >= 1400
-      ) {
+      if (!won && LOSS_PAYOUTS.has(d - CT_SHARED * ctx.tEliminated)) {
         return {
           category: 'compound_exact',
           confidence: 'exact-settlement',
@@ -307,11 +304,7 @@ function classifyTransition(
           ruleSource: 'loss payout + ctTeamKillReward×tElim',
         };
       }
-      if (
-        !won &&
-        LOSS_PAYOUTS.has(d - PLANT_LOSS - CT_SHARED * ctx.tEliminated) &&
-        d - PLANT_LOSS - CT_SHARED * ctx.tEliminated >= 1400
-      ) {
+      if (!won && LOSS_PAYOUTS.has(d - PLANT_LOSS - CT_SHARED * ctx.tEliminated)) {
         return {
           category: 'compound_exact',
           confidence: 'exact-settlement',
@@ -620,7 +613,7 @@ function analyze(pkg: Pkg, s: Stats): void {
       // below modeled, the ledger difference is invalid (income truncated by
       // the cap) — exclude from the L1 denominator (verbatim from the
       // verified validator)
-      if (cur.startMoney >= 16000 && income < modeled) {
+      if (cur.startMoney >= RULES.maxMoney && income < modeled) {
         s.cappedExcluded++;
         continue;
       }
@@ -678,7 +671,7 @@ function analyze(pkg: Pkg, s: Stats): void {
           if (d > maxJump) maxJump = d;
         }
         s.tSurvivor.checked++;
-        if (maxJump >= 1400) s.tSurvivor.violations++;
+        if (maxJump >= MIN_LOSS_PAYOUT) s.tSurvivor.violations++;
       }
     }
   }

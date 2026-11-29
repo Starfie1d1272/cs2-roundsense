@@ -10,7 +10,7 @@
     {
       "name": "@cs2-toolkit/game-data",
       "url": "https://github.com/Starfie1d1272/cs2-toolkit",
-      "revision": "0.1.0",
+      "revision": "2026-11-23-build-26879581",
       "accessed": "2026-11-29",
       "notes": "Canonical CS2 item prices, kill awards, buy teams, grenade limits, and competitive economy constants"
     },
