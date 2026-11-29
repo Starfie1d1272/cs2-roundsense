@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { recommendPolicyV3 } from '@roundsense/economy-advisor';
-import type { GsiPayload } from '@roundsense/gsi-protocol';
+import type { GsiPlayerPayload, GsiRoundPhase } from '@cs2-toolkit/gsi';
 import { PolicyStateTracker } from './policy-state.js';
 
-const payload = (round = 2, phase = 'freezetime', name = 'de_mirage'): GsiPayload => ({
+const payload = (
+  round = 2,
+  phase: GsiRoundPhase = 'freezetime',
+  name = 'de_mirage',
+): GsiPlayerPayload => ({
   map: {
     name,
     round,
@@ -132,6 +136,32 @@ describe('inventory FACT boundary', () => {
         .player.inventory.status,
     ).toBe('UNKNOWN');
   });
+
+  it('never treats degraded player coverage (e.g. corrupted weapons/defusekit) as complete empty inventory', () => {
+    const tracker = new PolicyStateTracker();
+    const full = payload();
+    full.player!.weapons = { rifle: { name: 'weapon_ak47', type: 'Rifle' } };
+    expect(tracker.observe(full, 1, undefined, { player: 'present' }).player.inventory.status).toBe(
+      'OBSERVED',
+    );
+
+    const degraded = payload();
+    degraded.player!.weapons = {};
+    const afterDegraded = tracker.observe(degraded, 2, undefined, { player: 'degraded' });
+    expect(afterDegraded.player.inventory.status).toBe('TRACKED');
+    expect(afterDegraded.player.inventory.value?.primary).toBe('ak47');
+    expect(afterDegraded.round.score).toEqual({
+      status: 'OBSERVED',
+      value: { ct: 1, t: 0 },
+      source: 'map.team_*.score',
+      asOfSeq: 2,
+    });
+
+    const coldDegraded = new PolicyStateTracker().observe(degraded, 1, undefined, {
+      player: 'degraded',
+    });
+    expect(coldDegraded.player.inventory.status).toBe('UNKNOWN');
+  });
 });
 
 describe('normal-player-only state', () => {
@@ -144,7 +174,10 @@ describe('normal-player-only state', () => {
 
   it('does not consume spectator-only payload blocks', () => {
     const normal = new PolicyStateTracker().observe(payload(), 1);
-    const withOracle = payload() as GsiPayload & { allplayers: unknown; phase_countdowns: unknown };
+    const withOracle = payload() as GsiPlayerPayload & {
+      allplayers: unknown;
+      phase_countdowns: unknown;
+    };
     withOracle.allplayers = { enemy: { state: { money: 16000 } } };
     withOracle.phase_countdowns = { phase_ends_in: '99.9' };
     const observed = new PolicyStateTracker().observe(withOracle, 1);

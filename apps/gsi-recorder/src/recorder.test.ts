@@ -2,22 +2,18 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { AddressInfo } from 'node:net';
-import {
-  createGsiReceiver,
-  NdjsonWriter,
-  sanitizePayload,
-  type GsiPayload,
-} from '@roundsense/gsi-protocol';
+import type { GsiPayload } from '@cs2-toolkit/gsi';
+import { createGsiReceiver, type GsiReceiver } from '@cs2-toolkit/gsi/node';
+import { NdjsonWriter } from './ndjson.js';
 
 const TOKEN = 'test-token-123';
 let dir: string;
 let writer: NdjsonWriter;
 let path: string;
-let handle: ReturnType<typeof createGsiReceiver>;
+let receiver: GsiReceiver;
 let url: string;
 
-function payload(overrides: Record<string, unknown> = {}): GsiPayload {
+function payload(overrides: Record<string, unknown> = {}): GsiPayload & Record<string, unknown> {
   return {
     provider: {
       name: 'Counter-Strike: Global Offensive',
@@ -28,50 +24,63 @@ function payload(overrides: Record<string, unknown> = {}): GsiPayload {
     map: { phase: 'live', round: 1 },
     round: { phase: 'live', bomb: null },
     ...overrides,
-  } as GsiPayload;
+  };
 }
 
-describe('gsi-recorder integration: shared receiver → sanitize → NdjsonWriter', () => {
+describe('gsi-recorder integration: @cs2-toolkit/gsi receiver → rawPayload → NdjsonWriter', () => {
   beforeEach(async () => {
     dir = mkdtempSync(join(tmpdir(), 'roundsense-rec-'));
     path = join(dir, 'rec.ndjson');
     writer = new NdjsonWriter(path, { bufferMs: 100, throttleMs: 500, tokenConfigured: true });
-    handle = createGsiReceiver({
-      token: TOKEN,
-      onPayload: (receipt) => {
+    receiver = createGsiReceiver({
+      host: '127.0.0.1',
+      port: 0,
+      auth: { token: TOKEN },
+      onFrame: (frame) => {
+        const parsed = frame.result.ok ? frame.result.payload : undefined;
         writer.write({
-          receivedAtWallClock: receipt.receivedAtWallClock,
-          receivedAtMonotonicNs: receipt.receivedAtMonotonicNs.toString(),
-          providerTimestamp: receipt.payload.provider?.timestamp,
-          build: receipt.payload.provider
+          seq: frame.seq,
+          receivedAtWallClock: frame.receivedAt,
+          receivedAtMonotonicNs: frame.receivedMonotonicNs.toString(),
+          providerTimestamp: parsed?.provider?.timestamp,
+          build: parsed?.provider
             ? {
-                providerName: receipt.payload.provider.name,
-                appid: receipt.payload.provider.appid,
-                version: receipt.payload.provider.version,
+                providerName: parsed.provider.name,
+                appid: parsed.provider.appid,
+                version: parsed.provider.version,
               }
             : undefined,
-          payload: sanitizePayload(receipt.payload),
+          payload: frame.rawPayload,
         });
       },
     });
-    await new Promise<void>((resolve) => handle.server.listen(0, '127.0.0.1', resolve));
-    const { port } = handle.server.address() as AddressInfo;
-    url = `http://127.0.0.1:${port}/`;
+    const addr = await receiver.listen();
+    url = `http://${addr.host}:${addr.port}/`;
   });
 
   afterEach(async () => {
-    await handle.close();
+    await receiver.close();
     await writer.close();
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it('records a valid payload with dual clocks, provider/build, and NO auth', async () => {
+  it('records rawPayload with unknown fields preserved, dual clocks, frame.seq, and NO auth', async () => {
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(payload({ auth: { token: TOKEN } })),
+      body: JSON.stringify(
+        payload({
+          auth: { token: TOKEN },
+          custom_unknown_root: { nested: 42 },
+          player: {
+            steamid: '76561198000000001',
+            custom_player_field: 'preserved',
+          },
+        }),
+      ),
     });
     expect(res.status).toBe(204);
+    await writer.close();
 
     const lines = readFileSync(path, 'utf8').trim().split('\n');
     expect(lines).toHaveLength(1);
@@ -87,8 +96,10 @@ describe('gsi-recorder integration: shared receiver → sanitize → NdjsonWrite
       version: 14204,
     });
     expect(rec.gsi).toEqual({ bufferMs: 100, throttleMs: 500, tokenConfigured: true });
-    // auth must NOT be recorded
+    // auth must NOT be recorded, unknown fields MUST be preserved
     expect(rec.payload).not.toHaveProperty('auth');
+    expect(rec.payload.custom_unknown_root).toEqual({ nested: 42 });
+    expect(rec.payload.player.custom_player_field).toBe('preserved');
     expect(rec.payload.map.phase).toBe('live');
   });
 
@@ -99,6 +110,28 @@ describe('gsi-recorder integration: shared receiver → sanitize → NdjsonWrite
       body: JSON.stringify(payload({ auth: { token: 'wrong' } })),
     });
     expect(res.status).toBe(401);
+    await writer.close();
     expect(readFileSync(path, 'utf8').trim()).toBe('');
+  });
+
+  it('preserves explicit frame.seq without renumbering', async () => {
+    writer.write({
+      seq: 5,
+      receivedAtWallClock: '2026-08-07T00:00:00.000Z',
+      receivedAtMonotonicNs: '100',
+      payload: { map: { round: 1 } },
+    });
+    writer.write({
+      seq: 9,
+      receivedAtWallClock: '2026-08-07T00:00:01.000Z',
+      receivedAtMonotonicNs: '200',
+      payload: { map: { round: 1 } },
+    });
+    await writer.close();
+    const lines = readFileSync(path, 'utf8')
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l));
+    expect(lines.map((l) => l.seq)).toEqual([5, 9]);
   });
 });

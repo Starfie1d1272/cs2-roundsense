@@ -1,7 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { C4StateMachine, type C4Event, type C4MachineState } from '@roundsense/c4-estimator';
-import type { RecordEnvelope } from '@roundsense/gsi-protocol';
-import { normalizeRecord } from './normalize.js';
+import { normalizeRecord, type RecordEnvelope } from './normalize.js';
+
+export type { RecordEnvelope } from './normalize.js';
 
 export interface HarnessResult {
   events: C4Event[];

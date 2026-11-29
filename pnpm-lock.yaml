@@ -196,21 +196,21 @@ importers:
 
   apps/gsi-recorder:
     dependencies:
-      '@roundsense/gsi-protocol':
-        specifier: workspace:*
-        version: link:../../packages/gsi-protocol
+      '@cs2-toolkit/gsi':
+        specifier: file:../../.vendor/cs2-toolkit-gsi-0.1.0.tgz
+        version: file:.vendor/cs2-toolkit-gsi-0.1.0.tgz
 
   apps/roundsense:
     dependencies:
+      '@cs2-toolkit/gsi':
+        specifier: file:../../.vendor/cs2-toolkit-gsi-0.1.0.tgz
+        version: file:.vendor/cs2-toolkit-gsi-0.1.0.tgz
       '@roundsense/c4-estimator':
         specifier: workspace:*
         version: link:../../packages/c4-estimator
       '@roundsense/economy-advisor':
         specifier: workspace:*
         version: link:../../packages/economy-advisor
-      '@roundsense/gsi-protocol':
-        specifier: workspace:*
-        version: link:../../packages/gsi-protocol
       '@roundsense/shared-types':
         specifier: workspace:*
         version: link:../../packages/shared-types
@@ -243,20 +243,14 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
 
-  packages/gsi-protocol:
-    dependencies:
-      zod:
-        specifier: ^4.6.7
-        version: 4.6.7
-
   packages/replay-harness:
     dependencies:
+      '@cs2-toolkit/gsi':
+        specifier: file:../../.vendor/cs2-toolkit-gsi-0.1.0.tgz
+        version: file:.vendor/cs2-toolkit-gsi-0.1.0.tgz
       '@roundsense/c4-estimator':
         specifier: workspace:*
         version: link:../c4-estimator
-      '@roundsense/gsi-protocol':
-        specifier: workspace:*
-        version: link:../gsi-protocol
       '@roundsense/shared-types':
         specifier: workspace:*
         version: link:../shared-types
@@ -352,6 +346,11 @@ packages:
 
   '@cs2-toolkit/game-data@0.1.1':
     resolution: {integrity: sha512-zlTfpA3VWMLpkM+J3hG7EQAqBllkS3RC54VCkP4lGmg2jP/K7MqPKIsMfAeJv9wa1WpezOoAXMRNn8wrXezOhw==}
+    engines: {node: '>=24.0.0'}
+
+  '@cs2-toolkit/gsi@file:.vendor/cs2-toolkit-gsi-0.1.0.tgz':
+    resolution: {integrity: sha512-nZ107e6PUvMahAhYuZ7Bx5zjWLZ8+SIIx2pyz98xuePCnz2jnk5tf3fIDFOnvSGAKV9hUcit4vEtMMy319YUOg==, tarball: file:.vendor/cs2-toolkit-gsi-0.1.0.tgz}
+    version: 0.1.0
     engines: {node: '>=24.0.0'}
 
   '@esbuild/aix-ppc64@0.28.2':
@@ -1130,6 +1129,8 @@ snapshots:
     optional: true
 
   '@cs2-toolkit/game-data@0.1.1': {}
+
+  '@cs2-toolkit/gsi@file:.vendor/cs2-toolkit-gsi-0.1.0.tgz': {}
 
   '@esbuild/aix-ppc64@0.28.2':
     optional: true

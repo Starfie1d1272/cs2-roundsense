@@ -6,7 +6,7 @@
   "main": "src/index.ts",
   "license": "MIT",
   "dependencies": {
-    "@roundsense/gsi-protocol": "workspace:*"
+    "@cs2-toolkit/gsi": "file:../../.vendor/cs2-toolkit-gsi-0.1.0.tgz"
   },
   "scripts": {
     "start": "tsx src/index.ts"

@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { replayNdjsonFile, replayRecords, fixturePath } from './harness.js';
-import type { RecordEnvelope } from '@roundsense/gsi-protocol';
+import { replayNdjsonFile, replayRecords, fixturePath, type RecordEnvelope } from './harness.js';
 
 const FIXTURES = [
   'plant-explode.ndjson',

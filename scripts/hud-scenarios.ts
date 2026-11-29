@@ -1,6 +1,6 @@
 /** Local visual QA: synthetic normal-player GSI enters the real receiver. */
 import { createServer } from 'node:http';
-import type { GsiPayload } from '../packages/gsi-protocol/src/index.js';
+import type { GsiPayload } from '../apps/roundsense/node_modules/@cs2-toolkit/gsi/dist/index.js';
 import { startHudService } from '../apps/roundsense/src/hud/server.js';
 import { DEFAULT_HUD_SETTINGS } from '../apps/roundsense/src/hud/model.js';
 

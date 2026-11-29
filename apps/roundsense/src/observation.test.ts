@@ -1,19 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { C4StateMachine, type C4Event } from '@roundsense/c4-estimator';
-import type { GsiReceipt } from '@roundsense/gsi-protocol';
-import { toC4Observation } from './observation.js';
+import { toC4Observation, type C4ObservationInput } from './observation.js';
 
 function receipt(
   seq: number,
   over: { round?: number; phase?: string; bomb?: string | null },
   ns: bigint,
-): GsiReceipt {
+): C4ObservationInput {
   return {
     seq,
     payload: {
       map: { round: over.round, phase: 'live' },
       round: { phase: over.phase, bomb: over.bomb ?? null },
-    } as GsiReceipt['payload'],
+    } as C4ObservationInput['payload'],
     receivedAtWallClock: '2026-08-07T00:00:00.000Z',
     receivedAtMonotonicNs: ns,
   };

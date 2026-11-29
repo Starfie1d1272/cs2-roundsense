@@ -1,5 +1,5 @@
 import { weaponIdToItem, type InventoryState } from '@roundsense/economy-advisor';
-import type { GsiPayload } from '@roundsense/gsi-protocol';
+import type { GsiCoverage, GsiPlayerPayload } from '@cs2-toolkit/gsi';
 import type { ItemId } from '@roundsense/shared-types';
 
 const GSI_NAME_ALIASES: Record<string, ItemId> = { weapon_m4a4: 'm4a4' };
@@ -11,7 +11,11 @@ const PRIMARY_TYPE_HINTS = ['Rifle', 'Submachine Gun', 'Shotgun', 'Machine Gun',
  * expose UNKNOWN. On complete inventory snapshots, CS2 omits `defusekit`
  * when the player has no kit and sends `true` after the kit is acquired.
  */
-export function inventoryFrom(payload: GsiPayload): InventoryState | undefined {
+export function inventoryFrom(
+  payload: GsiPlayerPayload,
+  coverage?: Pick<GsiCoverage, 'player'>,
+): InventoryState | undefined {
+  if (coverage?.player === 'degraded') return undefined;
   const state = payload.player?.state;
   const weapons = payload.player?.weapons;
   if (

@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { inventoryFrom, tick } from './engine.js';
 import { PolicyStateTracker } from './policy-state.js';
-import type { GsiPayload } from '@roundsense/gsi-protocol';
+import type { GsiPlayerPayload } from '@cs2-toolkit/gsi';
 
-const basePayload = (over: Partial<GsiPayload> = {}): GsiPayload => ({
+const SELF = '76561198000000001';
+const basePayload = (over: Partial<GsiPlayerPayload> = {}): GsiPlayerPayload => ({
+  provider: { appid: 730, steamid: SELF },
   map: {
     name: 'de_mirage',
     mode: 'competitive',
@@ -13,6 +15,7 @@ const basePayload = (over: Partial<GsiPayload> = {}): GsiPayload => ({
   },
   round: { phase: 'freezetime', bomb: null, win_team: null },
   player: {
+    steamid: SELF,
     team: 'T',
     state: { armor: 0, helmet: false, defusekit: false, money: 3000 },
     weapons: {},
@@ -34,7 +37,7 @@ function lifecyclePayload({
   winner?: 'CT' | 'T' | null;
   money?: number;
   includePlayer?: boolean;
-}): GsiPayload {
+}): GsiPlayerPayload {
   const ctWon = winner === 'CT';
   const tWon = winner === 'T';
   return basePayload({
@@ -47,7 +50,12 @@ function lifecyclePayload({
     },
     round: { phase, bomb: null, win_team: winner },
     player: includePlayer
-      ? { team: side, state: { armor: 0, helmet: false, defusekit: false, money }, weapons: {} }
+      ? {
+          steamid: SELF,
+          team: side,
+          state: { armor: 0, helmet: false, defusekit: false, money },
+          weapons: {},
+        }
       : undefined,
   });
 }
@@ -83,6 +91,18 @@ describe('V3 engine integration', () => {
     expect(
       tick(basePayload({ round: { phase: 'live', bomb: null, win_team: null } }), { seq: 1 }),
     ).toBeNull();
+  });
+
+  it('returns null when spectating another player (!isLocalPlayer)', () => {
+    const spectating = basePayload({
+      player: {
+        steamid: '76561198999999999',
+        team: 'T',
+        state: { armor: 0, helmet: false, defusekit: false, money: 3000 },
+        weapons: {},
+      },
+    });
+    expect(tick(spectating, { seq: 1 })).toBeNull();
   });
 
   it('keeps missing loss counter UNKNOWN instead of assumed-1', () => {
@@ -190,6 +210,7 @@ describe('V3 engine integration', () => {
           team_t: { score: 3, consecutive_round_losses: 1 },
         },
         player: {
+          steamid: SELF,
           team: 'T',
           state: { armor: 0, helmet: false, defusekit: false, money: 6000 },
           weapons: {},

@@ -17,7 +17,7 @@ import {
   type PolicyV3Output,
   type UserPreference,
 } from '@roundsense/economy-advisor';
-import type { GsiPayload } from '@roundsense/gsi-protocol';
+import { isLocalPlayer, type GsiCoverage, type GsiPlayerPayload } from '@cs2-toolkit/gsi';
 import { inventoryFrom } from './inventory.js';
 import { PolicyStateTracker } from './policy-state.js';
 
@@ -28,6 +28,7 @@ export interface EngineOptions {
   tracker?: PolicyStateTracker;
   seq?: number;
   rules?: EconomyRules;
+  coverage?: Pick<GsiCoverage, 'player'>;
 }
 
 export interface AdviceTick {
@@ -37,12 +38,13 @@ export interface AdviceTick {
   policy: PolicyV3Output;
 }
 
-export function tick(payload: GsiPayload, opts: EngineOptions): AdviceTick | null {
+export function tick(payload: GsiPlayerPayload, opts: EngineOptions): AdviceTick | null {
   // The CLI owns one persistent tracker. Observe every normal-player receipt
   // before deciding whether it is eligible to emit purchase advice, so live
   // and terminal payloads can maintain lifecycle FACTs.
   const tracker = opts.tracker ?? new PolicyStateTracker();
-  const policyState = tracker.observe(payload, opts.seq ?? 0, opts.preference);
+  const policyState = tracker.observe(payload, opts.seq ?? 0, opts.preference, opts.coverage);
+  if (!isLocalPlayer(payload)) return null;
   const player = payload.player;
   const map = payload.map;
   const state = player?.state;

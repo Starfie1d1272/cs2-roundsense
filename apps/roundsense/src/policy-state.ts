@@ -8,7 +8,7 @@ import {
   type RoundHistoryFact,
   type UserPreference,
 } from '@roundsense/economy-advisor';
-import type { GsiPayload } from '@roundsense/gsi-protocol';
+import type { GsiCoverage, GsiPlayerPayload } from '@cs2-toolkit/gsi';
 import type { Side } from '@roundsense/shared-types';
 import { inventoryFrom } from './inventory.js';
 
@@ -79,9 +79,10 @@ export class PolicyStateTracker {
   private lastCompleteInventory: Fact<InventoryState> | undefined;
 
   observe(
-    payload: GsiPayload,
+    payload: GsiPlayerPayload,
     seq: number,
     preference: UserPreference = DEFAULT_PREFERENCE,
+    coverage?: Pick<GsiCoverage, 'player'>,
   ): PolicyV3State {
     const map = payload.map;
     const round = payload.round;
@@ -174,7 +175,7 @@ export class PolicyStateTracker {
           : unknown<number>('opponent loss index', seq, 'player side unknown');
     const context = roundContext(currentRound, seq);
 
-    const directInventory = inventoryFrom(payload);
+    const directInventory = inventoryFrom(payload, coverage);
     const inventory =
       directInventory !== undefined
         ? (() => {

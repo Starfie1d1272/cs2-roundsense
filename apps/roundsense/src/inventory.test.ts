@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import type { GsiPayload } from '@roundsense/gsi-protocol';
+import type { GsiPlayerPayload } from '@cs2-toolkit/gsi';
 import { tick } from './engine.js';
 import { inventoryFrom } from './inventory.js';
 
-const payload = (over: Partial<GsiPayload> = {}): GsiPayload => ({
+const SELF = '76561198000000001';
+const payload = (over: Partial<GsiPlayerPayload> = {}): GsiPlayerPayload => ({
+  provider: { appid: 730, steamid: SELF },
   map: {
     name: 'de_mirage',
     round: 5,
@@ -12,6 +14,7 @@ const payload = (over: Partial<GsiPayload> = {}): GsiPayload => ({
   },
   round: { phase: 'freezetime', bomb: null, win_team: null },
   player: {
+    steamid: SELF,
     team: 'T',
     state: { money: 4200, armor: 100, helmet: true, defusekit: false },
     weapons: {},
@@ -86,6 +89,10 @@ describe('complete normal-player inventory observations', () => {
     const missingState = payload();
     missingState.player!.state = undefined;
     expect(inventoryFrom(missingState)).toBeUndefined();
+  });
+
+  it('rejects degraded player coverage even when weapons/state appear present', () => {
+    expect(inventoryFrom(payload(), { player: 'degraded' })).toBeUndefined();
   });
 });
 

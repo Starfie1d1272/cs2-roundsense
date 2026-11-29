@@ -315,4 +315,51 @@ describe('HUD real HTTP pipeline', () => {
     controller.abort();
     expect(seenRejected).toBe(true);
   });
+
+  it('degrades single-field type errors with 204 while rejecting malformed JSON or non-object roots with 400', async () => {
+    const s = await startHudService({ token: 'tok-contract', gsiPort: 0, webPort: 0 });
+    services.push(s);
+    const gsiBase = `http://127.0.0.1:${s.gsiPort}`;
+
+    const degradedRes = await fetch(gsiBase + '/', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        auth: { token: 'tok-contract' },
+        provider: { appid: 730, steamid: '76561198000000001' },
+        map: {
+          name: 'de_mirage',
+          mode: 'competitive',
+          phase: 'live',
+          round: 8,
+          team_ct: { score: 4, consecutive_round_losses: 1 },
+          team_t: { score: 3, consecutive_round_losses: 1 },
+        },
+        round: { phase: 'freezetime' },
+        player: {
+          steamid: '76561198000000001',
+          activity: 'playing',
+          team: 'CT',
+          state: { money: 3450, armor: 0, helmet: false, defusekit: 'corrupted' },
+          weapons: {},
+        },
+      }),
+    });
+    expect(degradedRes.status).toBe(204);
+    expect(s.snapshot().unresolved.length).toBeGreaterThan(0);
+
+    const badJsonRes = await fetch(gsiBase + '/', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{not-json',
+    });
+    expect(badJsonRes.status).toBe(400);
+
+    const nonObjectRes = await fetch(gsiBase + '/', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify([1, 2, 3]),
+    });
+    expect(nonObjectRes.status).toBe(400);
+  });
 });

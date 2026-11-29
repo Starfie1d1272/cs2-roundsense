@@ -2,9 +2,9 @@ import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { gsiCfgFileName } from '@roundsense/gsi-protocol';
 import {
   canRestoreGsiConfig,
+  gsiCfgFileName,
   CS2_CFG_RELATIVE,
   CS2_EXECUTABLE_RELATIVE,
   discoverCs2,
