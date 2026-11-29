@@ -103,6 +103,7 @@ pub fn preview_overlay_geometry(
     }))
 }
 
+#[cfg(any(windows, test))]
 fn is_candidate_window(visible: bool, iconic: bool, has_owner: bool, is_tool_window: bool) -> bool {
     visible && !iconic && !has_owner && !is_tool_window
 }
