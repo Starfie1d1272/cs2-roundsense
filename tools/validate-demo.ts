@@ -19,7 +19,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import JSZip from 'jszip';
 import { decodeDelta } from 'cs2-demo-format/parser';
-import { DEFAULT_RULES, killReward } from '@roundsense/economy-advisor';
+import { DEFAULT_RULES, killReward, lossBonus } from '@roundsense/economy-advisor';
 
 const RULES = DEFAULT_RULES;
 const WIN_ELIM = RULES.roundRewards.winByElimination;
@@ -31,12 +31,9 @@ const DEFUSE_PERSONAL = RULES.roundRewards.defuseBonusPlayer;
 const TK_PENALTY = RULES.roundRewards.tkPenalty;
 const BUYTIME_TICKS = 1280;
 
-// ── loss-state primitives (ported verbatim from loss-bonus-state.ts) ─────────
-const LOSS_BONUS_BASE = 1400;
-const LOSS_BONUS_INCREMENT = 500;
-const LOSS_BONUS_CAP = 3400;
-const CAP_COUNT = 4;
-const MP_STARTING_LOSSES = 1;
+// ── loss-state primitives (constants sourced from RULES.snapshot) ────────────
+const CAP_COUNT = RULES.roundRewards.lossBonusByStreak.length - 1;
+const MP_STARTING_LOSSES = RULES.startingLosses;
 
 function winTypeOf(round: { endReason: string }): 'elim' | 'bomb' | 'timeout' {
   if (round.endReason === 'time_ran_out') return 'timeout';
@@ -45,7 +42,7 @@ function winTypeOf(round: { endReason: string }): 'elim' | 'bomb' | 'timeout' {
 }
 
 function lossBonusPayout(count: number): number {
-  return Math.min(LOSS_BONUS_CAP, LOSS_BONUS_BASE + LOSS_BONUS_INCREMENT * count);
+  return lossBonus(RULES, count);
 }
 
 /** count-dep provisional win decrement: timeout −2 (unconditional); normal
@@ -908,6 +905,9 @@ function l4FlagFor(
 }
 
 function report(s: Stats): void {
+  console.log(
+    `assumedSnapshot=${RULES.snapshotRevision} (historical build not in ZIP; realtime-fallback)`,
+  );
   console.log(`matches=${s.matches} samples=${s.samples}`);
   console.log(
     `L1 summary-ledger diff=0: ${s.exact}/${s.samples} (${s.samples ? ((100 * s.exact) / s.samples).toFixed(1) : '0'}%) [capped excluded=${s.cappedExcluded} contaminated=${s.contaminated}]`,

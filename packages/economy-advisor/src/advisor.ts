@@ -6,6 +6,7 @@ import {
   type EconomyRules,
   grenadeCarryCap,
   isItemLegalForSide,
+  maxGrenadeCarry,
   price,
   weaponClassOf,
 } from './rules.js';
@@ -23,16 +24,16 @@ export function smgFor(side: Side): ItemId {
 const GRENADES = ['smoke', 'flash', 'he', 'molotov', 'incendiary', 'decoy'] as const;
 export const PAID_PISTOLS = ['p250', 'dual', 'tec9', 'cz75', 'fiveseven', 'deagle', 'r8'] as const;
 
-function isRifle(item: ItemId): boolean {
-  return weaponClassOf(item) === 'rifle';
+function isRifle(item: ItemId, rules: EconomyRules): boolean {
+  return weaponClassOf(item, rules) === 'rifle';
 }
 
-function isSmg(item: ItemId): boolean {
-  return weaponClassOf(item) === 'smg';
+function isSmg(item: ItemId, rules: EconomyRules): boolean {
+  return weaponClassOf(item, rules) === 'smg';
 }
 
-function isSniper(item: ItemId): boolean {
-  return weaponClassOf(item) === 'sniper';
+function isSniper(item: ItemId, rules: EconomyRules): boolean {
+  return weaponClassOf(item, rules) === 'sniper';
 }
 
 function isPaidPistol(item: ItemId): boolean {
@@ -46,10 +47,15 @@ function isGrenade(item: ItemId): boolean {
 /** A retained rifle/AWP dominates a requested lower primary; a retained paid
  * pistol satisfies the force-secondary role. This is deliberately a narrow
  * anti-downgrade rule, not a global weapon-value ranking. */
-function retainedPrimarySatisfies(item: ItemId, primary: ItemId | null | undefined): boolean {
+function retainedPrimarySatisfies(
+  item: ItemId,
+  primary: ItemId | null | undefined,
+  rules: EconomyRules,
+): boolean {
   if (!primary) return false;
-  if (isSmg(item)) return isSmg(primary) || isRifle(primary) || primary === 'awp';
-  if (isRifle(item)) return isRifle(primary) || primary === 'awp';
+  if (isSmg(item, rules))
+    return isSmg(primary, rules) || isRifle(primary, rules) || primary === 'awp';
+  if (isRifle(item, rules)) return isRifle(primary, rules) || primary === 'awp';
   return item === 'awp' && primary === 'awp';
 }
 
@@ -70,6 +76,7 @@ export interface PostLoadout {
 export function resultingLoadout(
   inventory: InventoryState,
   purchases: PurchaseItem[],
+  rules: EconomyRules = DEFAULT_RULES,
 ): PostLoadout {
   const loadout: PostLoadout = {
     primary: inventory.primary ?? null,
@@ -80,7 +87,8 @@ export function resultingLoadout(
     grenades: [...inventory.grenades],
   };
   for (const p of purchases) {
-    if (isRifle(p.item) || isSmg(p.item) || isSniper(p.item)) loadout.primary = p.item;
+    if (isRifle(p.item, rules) || isSmg(p.item, rules) || isSniper(p.item, rules))
+      loadout.primary = p.item;
     else if (isPaidPistol(p.item)) loadout.secondary = p.item;
     else if (p.item === 'kevlar' || p.item === 'kevlar_helmet') {
       loadout.armor = 100;
@@ -99,16 +107,21 @@ export function resultingLoadout(
  * (existing inventory counts — e.g. already owning a rifle means buying
  * only armor still fulfills rifle_armor).
  */
-export function fulfillsLoadoutGoal(goal: NextRoundGoal, loadout: PostLoadout): boolean {
+export function fulfillsLoadoutGoal(
+  goal: NextRoundGoal,
+  loadout: PostLoadout,
+  rules: EconomyRules = DEFAULT_RULES,
+): boolean {
   switch (goal) {
     case 'awp':
       // cost definition is AWP + kevlar → armor is part of the goal
       return loadout.primary === 'awp' && loadout.armor > 0;
     case 'rifle_armor':
-      return loadout.primary !== null && isRifle(loadout.primary) && loadout.armor > 0;
+      return loadout.primary !== null && isRifle(loadout.primary, rules) && loadout.armor > 0;
     case 'rifle_util': {
       // cost definition is rifle + armor + smoke + flash
-      if (loadout.primary === null || !isRifle(loadout.primary) || loadout.armor <= 0) return false;
+      if (loadout.primary === null || !isRifle(loadout.primary, rules) || loadout.armor <= 0)
+        return false;
       let smoke = 0;
       let flash = 0;
       for (const g of loadout.grenades) {
@@ -175,17 +188,18 @@ export function planPurchases(
   for (const grenade of inventory.grenades)
     grenadeCounts.set(grenade, (grenadeCounts.get(grenade) ?? 0) + 1);
   const inventoryFireCount = inventory.grenades.filter(isFireGrenade).length;
+  const grenadeTotalLimit = maxGrenadeCarry(rules);
   const inventoryGrenadesValid =
-    inventory.grenades.length <= 4 &&
+    inventory.grenades.length <= grenadeTotalLimit &&
     inventoryFireCount <= 1 &&
-    [...grenadeCounts].every(([item, quantity]) => quantity <= (grenadeCarryCap(item) ?? 0));
+    [...grenadeCounts].every(([item, quantity]) => quantity <= (grenadeCarryCap(item, rules) ?? 0));
   let requestedFireCount = 0;
   for (const target of targetItems) {
     if (target.quantity <= 0 || !Number.isInteger(target.quantity)) {
       rejectedItems.push(target.item);
       continue;
     }
-    const cap = grenadeCarryCap(target.item);
+    const cap = grenadeCarryCap(target.item, rules);
     if (cap !== undefined) {
       const requested = (targetGrenadeCounts.get(target.item) ?? 0) + target.quantity;
       targetGrenadeCounts.set(target.item, requested);
@@ -197,10 +211,15 @@ export function planPurchases(
     }
   }
   const requestedGrenades = targetItems.reduce(
-    (sum, target) => sum + (grenadeCarryCap(target.item) === undefined ? 0 : target.quantity),
+    (sum, target) =>
+      sum + (grenadeCarryCap(target.item, rules) === undefined ? 0 : target.quantity),
     0,
   );
-  if (!inventoryGrenadesValid || requestedGrenades > 4 || rejectedItems.length > 0) {
+  if (
+    !inventoryGrenadesValid ||
+    requestedGrenades > grenadeTotalLimit ||
+    rejectedItems.length > 0
+  ) {
     return {
       purchases: [],
       totalCost: 0,
@@ -219,20 +238,20 @@ export function planPurchases(
   for (const g of inventory.grenades) ownedGrenades.set(g, (ownedGrenades.get(g) ?? 0) + 1);
 
   const consume = (item: ItemId) => {
-    if (isRifle(item)) {
-      if (!retainedPrimarySatisfies(item, inventory.primary)) add(item);
+    if (isRifle(item, rules)) {
+      if (!retainedPrimarySatisfies(item, inventory.primary, rules)) add(item);
       targetCost += price(rules, item);
-    } else if (isSmg(item)) {
-      if (!retainedPrimarySatisfies(item, inventory.primary)) add(item);
+    } else if (isSmg(item, rules)) {
+      if (!retainedPrimarySatisfies(item, inventory.primary, rules)) add(item);
       targetCost += price(rules, item);
     } else if (item === 'awp') {
       if (inventory.primary !== 'awp') add('awp');
       targetCost += price(rules, 'awp');
-    } else if (isSniper(item)) {
+    } else if (isSniper(item, rules)) {
       const hasSniper =
         inventory.primary !== null &&
         inventory.primary !== undefined &&
-        isSniper(inventory.primary);
+        isSniper(inventory.primary, rules);
       if (!hasSniper) add(item);
       targetCost += price(rules, item);
     } else if (isPaidPistol(item)) {
@@ -273,7 +292,7 @@ export function planPurchases(
 
   // Enforce side buy legality only on actual net new purchases, not already-owned gear.
   for (const [item] of purchases) {
-    if (!isItemLegalForSide(item, side)) rejectedItems.push(item);
+    if (!isItemLegalForSide(item, side, rules)) rejectedItems.push(item);
   }
   if (rejectedItems.length > 0) {
     return {
@@ -293,15 +312,16 @@ export function planPurchases(
   const resulting = resultingLoadout(
     inventory,
     [...purchases.entries()].map(([item, quantity]) => ({ item, quantity })),
+    rules,
   );
   const resultingGrenadeCounts = new Map<ItemId, number>();
   for (const grenade of resulting.grenades)
     resultingGrenadeCounts.set(grenade, (resultingGrenadeCounts.get(grenade) ?? 0) + 1);
   const resultingValid =
-    resulting.grenades.length <= 4 &&
+    resulting.grenades.length <= grenadeTotalLimit &&
     resulting.grenades.filter(isFireGrenade).length <= 1 &&
     [...resultingGrenadeCounts].every(
-      ([item, quantity]) => quantity <= (grenadeCarryCap(item) ?? 0),
+      ([item, quantity]) => quantity <= (grenadeCarryCap(item, rules) ?? 0),
     );
   if (!resultingValid)
     return {
@@ -465,7 +485,11 @@ export function recommend(input: AdvisorInput, rules: EconomyRules = DEFAULT_RUL
       const target = goalTargetCost(rules, goal, input.side);
       // goal fulfillment is judged on the POST-PURCHASE loadout (existing
       // inventory counts), never on the purchase list alone
-      const fulfills = fulfillsLoadoutGoal(goal, resultingLoadout(input.inventory, purchases));
+      const fulfills = fulfillsLoadoutGoal(
+        goal,
+        resultingLoadout(input.inventory, purchases, rules),
+        rules,
+      );
       if (!fulfills && projections.loss < target) {
         breaksGoal = true;
         breaksGoalReason = `失败分支下回合 ${projections.loss} < 目标成本 ${target}（${goal}）`;

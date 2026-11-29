@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { GameDataSnapshot } from '@cs2-toolkit/game-data';
 import {
   CLASS_AWARD,
   DEFAULT_GAME_DATA_SNAPSHOT,
@@ -11,6 +12,7 @@ import {
   loadRules,
   lossBonus,
   MAX_GRENADE_CARRY,
+  maxGrenadeCarry,
   price,
   resolveEconomySnapshot,
   weaponClassOf,
@@ -783,6 +785,10 @@ describe('@cs2-toolkit/game-data integration', () => {
     expect(weaponClassOf('awp')).toBe('sniper');
     expect(weaponClassOf('m249')).toBe('mg');
     expect(weaponClassOf('zeus')).toBe('zeus');
+    // Non-weapon equipment must return undefined so policy code never treats armor/kit as a weapon family
+    expect(weaponClassOf('kevlar')).toBeUndefined();
+    expect(weaponClassOf('kevlar_helmet')).toBeUndefined();
+    expect(weaponClassOf('defuse_kit')).toBeUndefined();
     expect(isItemLegalForSide('ak47', 'T')).toBe(true);
     expect(isItemLegalForSide('ak47', 'CT')).toBe(false);
     expect(isItemLegalForSide('defuse_kit', 'CT')).toBe(true);
@@ -805,5 +811,120 @@ describe('@cs2-toolkit/game-data integration', () => {
     expect(hydrated.maxMoney).toBe(16000);
     expect(hydrated.startMoney).toBe(800);
     expect(hydrated.roundRewards.lossBonusByStreak).toEqual([1400, 1900, 2400, 2900, 3400]);
+  });
+
+  it('isolates two synthetic snapshots end-to-end without leaking DEFAULT_GAME_DATA_SNAPSHOT', () => {
+    const cloneWithOverrides = (
+      revision: string,
+      akPrice: number,
+      akAward: number,
+      lossTable: readonly [number, number, number, number, number],
+      grenadeLimitTotal: number,
+      flashLimit: number,
+      incAward = 300,
+    ): GameDataSnapshot => {
+      const base = structuredClone(DEFAULT_GAME_DATA_SNAPSHOT) as unknown as {
+        manifest: { revision: string };
+        items: { items: Record<string, Record<string, unknown>> };
+        competitive: { constants: Record<string, unknown> };
+      };
+      base.manifest.revision = revision;
+      base.items.items.weapon_ak47!.price = akPrice;
+      base.items.items.weapon_ak47!.killAward = akAward;
+      base.items.items.weapon_flashbang!.carryLimit = flashLimit;
+      base.items.items.weapon_incgrenade!.killAward = incAward;
+      base.competitive.constants.lossBonusTable = [...lossTable];
+      base.competitive.constants.grenadeLimitTotal = grenadeLimitTotal;
+      return base as unknown as GameDataSnapshot;
+    };
+
+    const policy = {
+      ruleSetId: 'isolation-test',
+      applicableModes: ['competitive'],
+      status: 'verified' as const,
+      verifiedAt: '2026-11-30',
+      sources: DEFAULT_RULES.sources,
+      roundTypeThresholds: DEFAULT_RULES.roundTypeThresholds,
+    };
+
+    const snapA = cloneWithOverrides(
+      'synthetic-a',
+      2500,
+      450,
+      [1500, 2000, 2500, 3000, 3500],
+      3,
+      1,
+      300,
+    );
+    const snapB = cloneWithOverrides(
+      'synthetic-b',
+      3100,
+      150,
+      [1200, 1700, 2200, 2700, 3200],
+      5,
+      2,
+      450,
+    );
+
+    const rulesA = loadRules(policy, snapA);
+    const rulesB = loadRules(policy, snapB);
+
+    expect(price(rulesA, 'ak47')).toBe(2500);
+    expect(price(rulesB, 'ak47')).toBe(3100);
+    expect(price(DEFAULT_RULES, 'ak47')).toBe(2700);
+
+    expect(killReward(rulesA, { weaponId: 'weapon_ak47' })).toBe(450);
+    expect(killReward(rulesB, { weaponId: 'weapon_ak47' })).toBe(150);
+    expect(killReward(rulesA, { weaponId: 'inferno' })).toBe(300);
+    expect(() => killReward(rulesB, { weaponId: 'inferno' })).toThrow(/inferno/);
+
+    expect(lossBonus(rulesA, 0)).toBe(1500);
+    expect(lossBonus(rulesB, 0)).toBe(1200);
+
+    expect(maxGrenadeCarry(rulesA)).toBe(3);
+    expect(maxGrenadeCarry(rulesB)).toBe(5);
+    expect(grenadeCarryCap('flash', rulesA)).toBe(1);
+    expect(grenadeCarryCap('flash', rulesB)).toBe(2);
+
+    const emptyInv: InventoryState = {
+      primary: null,
+      armor: 0,
+      hasHelmet: false,
+      hasDefuseKit: false,
+      grenades: [],
+    };
+    expect(planPurchases(emptyInv, [{ item: 'flash', quantity: 2 }], rulesA, 'T').isComplete).toBe(
+      false,
+    );
+    expect(planPurchases(emptyInv, [{ item: 'flash', quantity: 2 }], rulesB, 'T').isComplete).toBe(
+      true,
+    );
+
+    const projA = projectNextRoundMoney({
+      money: 2000,
+      spendNow: 0,
+      side: 'T',
+      lossStreak: 0,
+      kills: [{ weaponId: 'weapon_ak47', weaponClass: 'rifle', count: 1 }],
+      rules: rulesA,
+    });
+    const projB = projectNextRoundMoney({
+      money: 2000,
+      spendNow: 0,
+      side: 'T',
+      lossStreak: 0,
+      kills: [{ weaponId: 'weapon_ak47', weaponClass: 'rifle', count: 1 }],
+      rules: rulesB,
+    });
+    expect(projA.loss).toBe(2000 + 1500 + 450);
+    expect(projB.loss).toBe(2000 + 1200 + 150);
+
+    expect(goalTargetCost(rulesA, 'rifle_armor', 'T')).toBe(3500);
+    expect(goalTargetCost(rulesB, 'rifle_armor', 'T')).toBe(4100);
+    const recA = recommend(input({ money: 3500, nextRoundGoal: 'rifle_armor' }), rulesA);
+    const recB = recommend(input({ money: 3500, nextRoundGoal: 'rifle_armor' }), rulesB);
+    expect(recA.recommended?.id).toBe('rifle-helmet');
+    expect(recA.recommended?.totalCost).toBe(3500);
+    expect(recB.recommended?.id).toBe('half-smg');
   });
 });

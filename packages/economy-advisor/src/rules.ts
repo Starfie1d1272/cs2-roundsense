@@ -14,10 +14,12 @@ import { z } from 'zod';
 import rulesJson from '../rules/cs2-competitive-2026-08.json';
 
 /**
- * Versioned economy rules. Objective game facts (item prices, kill awards,
- * buy-side legality, grenade carry limits, and competitive economy constants)
- * come from `@cs2-toolkit/game-data`. RoundSense's product policy thresholds
- * and verification metadata live in `rules/cs2-competitive-2026-08.json`.
+ * Versioned economy rules. `EconomyRules` is the single unified context
+ * combining RoundSense's product policy (`rules/cs2-competitive-2026-08.json`)
+ * with an explicitly selected `@cs2-toolkit/game-data` `GameDataSnapshot`.
+ * All objective game facts (prices, kill awards, buy-side legality,
+ * grenade carry limits, and competitive economy constants) are read
+ * exclusively from `rules.snapshot`.
  */
 
 const sourceSchema = z.object({
@@ -64,17 +66,29 @@ export const policyRulesSchema = z.object({
   statusScope: z.string().optional(),
 });
 
+const gameDataSnapshotSchema = z.custom<GameDataSnapshot>(
+  (val) =>
+    typeof val === 'object' &&
+    val !== null &&
+    'manifest' in val &&
+    'items' in val &&
+    'competitive' in val,
+  { message: 'Expected a valid @cs2-toolkit/game-data GameDataSnapshot' },
+);
+
 export const economyRulesSchema = policyRulesSchema.extend({
-  snapshotRevision: z.string().optional(),
+  snapshotRevision: z.string(),
+  snapshot: gameDataSnapshotSchema,
   maxMoney: z.number().int().positive(),
   startMoney: z.number().int().nonnegative(),
+  startingLosses: z.number().int().nonnegative(),
   roundRewards: roundRewardsSchema,
-  killRewards: z.record(z.string(), z.number().int().nonnegative()).optional(),
-  prices: z.record(z.string(), z.number().int().nonnegative()).optional(),
 });
 
 export type PolicyRules = z.infer<typeof policyRulesSchema>;
-export type EconomyRules = z.infer<typeof economyRulesSchema>;
+export type EconomyRules = Omit<z.infer<typeof economyRulesSchema>, 'snapshot'> & {
+  readonly snapshot: GameDataSnapshot;
+};
 export type RulesSource = z.infer<typeof sourceSchema>;
 
 export function resolveEconomySnapshot(
@@ -101,8 +115,10 @@ function hydrateRulesFromSnapshot(policy: PolicyRules, snapshot: GameDataSnapsho
   return economyRulesSchema.parse({
     ...policy,
     snapshotRevision: snapshot.manifest.revision,
+    snapshot,
     maxMoney: constants.maxMoney,
     startMoney: constants.startMoney,
+    startingLosses: constants.startingLosses,
     roundRewards: {
       winByElimination: constants.teamEliminationBombMap,
       winByTimeCt: constants.teamWinByTimeRunningOutBomb,
@@ -125,20 +141,19 @@ export const DEFAULT_RULES: EconomyRules = hydrateRulesFromSnapshot(
   DEFAULT_GAME_DATA_SNAPSHOT,
 );
 
-/** Load and validate a rules file (policy-only or full EconomyRules), hydrating objective constants from snapshot. */
+/**
+ * Load and validate RoundSense's product policy configuration and bind it to
+ * an explicitly selected `@cs2-toolkit/game-data` snapshot.
+ */
 export function loadRules(
   input: unknown,
   snapshot: GameDataSnapshot = DEFAULT_GAME_DATA_SNAPSHOT,
 ): EconomyRules {
-  const full = economyRulesSchema.safeParse(input);
-  if (full.success) {
-    return full.data;
-  }
   const policy = policyRulesSchema.parse(input);
   return hydrateRulesFromSnapshot(policy, snapshot);
 }
 
-function mapCategoryToWeaponClass(category: ItemCategory): string {
+function mapCategoryToWeaponClass(category: ItemCategory): string | undefined {
   switch (category) {
     case 'sniper_rifle':
       return 'sniper';
@@ -146,20 +161,28 @@ function mapCategoryToWeaponClass(category: ItemCategory): string {
       return 'mg';
     case 'taser':
       return 'zeus';
+    case 'equipment':
+    case 'stackable':
+      return undefined;
     default:
       return category;
   }
 }
+
+const CLASS_AWARD_CACHE = new WeakMap<GameDataSnapshot, ReadonlyMap<string, number>>();
 
 /**
  * Product-level class kill-reward estimation: deterministically derived from
  * the selected `@cs2-toolkit/game-data` snapshot (modal killAward per class).
  */
 export function deriveClassAwards(snapshot: GameDataSnapshot): ReadonlyMap<string, number> {
+  const cached = CLASS_AWARD_CACHE.get(snapshot);
+  if (cached) return cached;
   const byClass = new Map<string, number[]>();
   for (const item of Object.values(snapshot.items.items)) {
     if (item.killAward === null) continue;
     const cls = mapCategoryToWeaponClass(item.category);
+    if (!cls) continue;
     const list = byClass.get(cls) ?? [];
     list.push(item.killAward);
     byClass.set(cls, list);
@@ -173,6 +196,7 @@ export function deriveClassAwards(snapshot: GameDataSnapshot): ReadonlyMap<strin
     )[0]![0]!;
     out.set(cls, modal);
   }
+  CLASS_AWARD_CACHE.set(snapshot, out);
   return out;
 }
 
@@ -182,32 +206,37 @@ export const CLASS_AWARD: ReadonlyMap<string, number> = deriveClassAwards(
 );
 
 /**
- * Kill reward lookup: weapon-specific (via `@cs2-toolkit/game-data` snapshot,
- * id or alias) → class default (derived from snapshot) → throw. NEVER guesses 300.
+ * Kill reward lookup against `rules.snapshot`: weapon-specific (id or alias)
+ * → `inferno` unambiguous Molotov/Incendiary check → class default (derived
+ * from `rules.snapshot`) → throw. NEVER guesses 300.
  */
 export function killReward(
-  _rules: EconomyRules,
+  rules: EconomyRules,
   opts: { weaponId?: string; fallbackClass?: WeaponClass | 'unknown' },
-  snapshot: GameDataSnapshot = DEFAULT_GAME_DATA_SNAPSHOT,
 ): number {
-  const classAwards =
-    snapshot === DEFAULT_GAME_DATA_SNAPSHOT ? CLASS_AWARD : deriveClassAwards(snapshot);
+  const { snapshot } = rules;
 
   if (opts.weaponId) {
     const item = getItem(snapshot, opts.weaponId, 'auto');
     if (item && item.killAward !== null) {
       return item.killAward;
     }
-    // CS2 demo kill events emit 'inferno' for Molotov/Incendiary ground fire;
-    // toolkit intentionally does not alias it to weapon_incgrenade, so fall back
-    // to the snapshot's grenade class award.
+    // CS2 demo kill events emit 'inferno' for Molotov/Incendiary ground fire.
+    // Determine the reward directly from the snapshot's Molotov & Incendiary
+    // definitions; only return a deterministic value when both agree.
     if (opts.weaponId.trim().toLowerCase() === 'inferno') {
-      const grenadeAward = classAwards.get('grenade');
-      if (grenadeAward !== undefined) return grenadeAward;
+      const molotovAward = getItem(snapshot, 'weapon_molotov', 'valve')?.killAward ?? null;
+      const incendiaryAward = getItem(snapshot, 'weapon_incgrenade', 'valve')?.killAward ?? null;
+      if (molotovAward !== null && molotovAward === incendiaryAward) {
+        return molotovAward;
+      }
+      throw new Error(
+        `cannot resolve unambiguous kill reward for "inferno" (molotov=${molotovAward}, incgrenade=${incendiaryAward})`,
+      );
     }
   }
   if (opts.fallbackClass && opts.fallbackClass !== 'unknown') {
-    const award = classAwards.get(opts.fallbackClass);
+    const award = deriveClassAwards(snapshot).get(opts.fallbackClass);
     if (award !== undefined) return award;
   }
   throw new Error(
@@ -272,16 +301,19 @@ const TOOLKIT_ID_TO_ITEM: Readonly<Record<string, ItemId>> = (() => {
   return rev;
 })();
 
-export const MAX_GRENADE_CARRY = getCompetitiveRules(DEFAULT_GAME_DATA_SNAPSHOT).constants
-  .grenadeLimitTotal;
+export function maxGrenadeCarry(rules: EconomyRules = DEFAULT_RULES): number {
+  return getCompetitiveRules(rules.snapshot).constants.grenadeLimitTotal;
+}
+
+export const MAX_GRENADE_CARRY = maxGrenadeCarry(DEFAULT_RULES);
 
 export function isItemLegalForSide(
   item: ItemId,
   side: Side,
-  snapshot: GameDataSnapshot = DEFAULT_GAME_DATA_SNAPSHOT,
+  rules: EconomyRules = DEFAULT_RULES,
 ): boolean {
   const toolkitId = ITEM_TO_TOOLKIT_ID[item];
-  const def = getItem(snapshot, toolkitId, 'valve');
+  const def = getItem(rules.snapshot, toolkitId, 'valve');
   if (!def) {
     throw new Error(`unknown item "${item}" in @cs2-toolkit/game-data`);
   }
@@ -290,14 +322,14 @@ export function isItemLegalForSide(
 
 export function grenadeCarryCap(
   item: ItemId,
-  snapshot: GameDataSnapshot = DEFAULT_GAME_DATA_SNAPSHOT,
+  rules: EconomyRules = DEFAULT_RULES,
 ): number | undefined {
   const toolkitId = ITEM_TO_TOOLKIT_ID[item];
-  const def = getItem(snapshot, toolkitId, 'valve');
+  const def = getItem(rules.snapshot, toolkitId, 'valve');
   if (!def || def.category !== 'grenade') {
     return undefined;
   }
-  return def.carryLimit ?? getCompetitiveRules(snapshot).constants.grenadeLimitDefault;
+  return def.carryLimit ?? getCompetitiveRules(rules.snapshot).constants.grenadeLimitDefault;
 }
 
 /**
@@ -305,53 +337,37 @@ export function grenadeCarryCap(
  */
 export function weaponIdToItem(
   weaponId: string,
-  snapshot: GameDataSnapshot = DEFAULT_GAME_DATA_SNAPSHOT,
+  rules: EconomyRules = DEFAULT_RULES,
 ): ItemId | undefined {
-  const canonicalId = resolveItemId(snapshot, weaponId);
+  const canonicalId = resolveItemId(rules.snapshot, weaponId);
   if (!canonicalId) return undefined;
   return TOOLKIT_ID_TO_ITEM[canonicalId];
 }
 
 /**
- * Canonical weapon family from `@cs2-toolkit/game-data`. Policy code must not
- * duplicate a hand-maintained rifle/sniper list.
+ * Canonical weapon family from `rules.snapshot`. Returns `undefined` for
+ * non-weapon equipment (`kevlar`, `kevlar_helmet`, `defuse_kit`). Policy code
+ * must not duplicate a hand-maintained rifle/sniper list.
  */
 export function weaponClassOf(
   item: ItemId,
-  snapshot: GameDataSnapshot = DEFAULT_GAME_DATA_SNAPSHOT,
+  rules: EconomyRules = DEFAULT_RULES,
 ): string | undefined {
   const toolkitId = ITEM_TO_TOOLKIT_ID[item];
-  const def = getItem(snapshot, toolkitId, 'valve');
+  const def = getItem(rules.snapshot, toolkitId, 'valve');
   if (!def) return undefined;
   return mapCategoryToWeaponClass(def.category);
 }
 
-export function price(
-  rules: EconomyRules,
-  item: ItemId,
-  snapshot: GameDataSnapshot = DEFAULT_GAME_DATA_SNAPSHOT,
-): number {
-  const customPrice = rules.prices?.[item];
-  if (customPrice !== undefined) return customPrice;
+export function price(rules: EconomyRules, item: ItemId): number {
   const toolkitId = ITEM_TO_TOOLKIT_ID[item];
-  const def = getItem(snapshot, toolkitId, 'valve');
+  const def = getItem(rules.snapshot, toolkitId, 'valve');
   if (!def || def.price === null) {
     throw new Error(`no price for item "${item}" in ruleSet ${rules.ruleSetId}`);
   }
   return def.price;
 }
 
-export function lossBonus(
-  rules: EconomyRules,
-  lossStreak: number,
-  snapshot: GameDataSnapshot = DEFAULT_GAME_DATA_SNAPSHOT,
-): number {
-  const clamped = Math.min(
-    Math.max(0, Math.floor(lossStreak)),
-    rules.roundRewards.lossBonusByStreak.length - 1,
-  );
-  if (rules === DEFAULT_RULES) {
-    return getLossBonus(snapshot, clamped);
-  }
-  return rules.roundRewards.lossBonusByStreak[clamped]!;
+export function lossBonus(rules: EconomyRules, lossStreak: number): number {
+  return getLossBonus(rules.snapshot, Math.max(0, Math.floor(lossStreak)));
 }
