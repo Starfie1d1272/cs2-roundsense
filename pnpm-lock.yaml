@@ -196,21 +196,21 @@ importers:
 
   apps/gsi-recorder:
     dependencies:
-      '@roundsense/gsi-protocol':
-        specifier: workspace:*
-        version: link:../../packages/gsi-protocol
+      '@cs2-toolkit/gsi':
+        specifier: 0.1.0
+        version: 0.1.0
 
   apps/roundsense:
     dependencies:
+      '@cs2-toolkit/gsi':
+        specifier: 0.1.0
+        version: 0.1.0
       '@roundsense/c4-estimator':
         specifier: workspace:*
         version: link:../../packages/c4-estimator
       '@roundsense/economy-advisor':
         specifier: workspace:*
         version: link:../../packages/economy-advisor
-      '@roundsense/gsi-protocol':
-        specifier: workspace:*
-        version: link:../../packages/gsi-protocol
       '@roundsense/shared-types':
         specifier: workspace:*
         version: link:../../packages/shared-types
@@ -227,6 +227,9 @@ importers:
 
   packages/c4-estimator:
     dependencies:
+      '@cs2-toolkit/gsi':
+        specifier: 0.1.0
+        version: 0.1.0
       '@roundsense/shared-types':
         specifier: workspace:*
         version: link:../shared-types
@@ -243,20 +246,14 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
 
-  packages/gsi-protocol:
-    dependencies:
-      zod:
-        specifier: ^4.6.7
-        version: 4.6.7
-
   packages/replay-harness:
     dependencies:
+      '@cs2-toolkit/gsi':
+        specifier: 0.1.0
+        version: 0.1.0
       '@roundsense/c4-estimator':
         specifier: workspace:*
         version: link:../c4-estimator
-      '@roundsense/gsi-protocol':
-        specifier: workspace:*
-        version: link:../gsi-protocol
       '@roundsense/shared-types':
         specifier: workspace:*
         version: link:../shared-types
@@ -352,6 +349,10 @@ packages:
 
   '@cs2-toolkit/game-data@0.1.1':
     resolution: {integrity: sha512-zlTfpA3VWMLpkM+J3hG7EQAqBllkS3RC54VCkP4lGmg2jP/K7MqPKIsMfAeJv9wa1WpezOoAXMRNn8wrXezOhw==}
+    engines: {node: '>=24.0.0'}
+
+  '@cs2-toolkit/gsi@0.1.0':
+    resolution: {integrity: sha512-IbAMeiwNSieXy3Mub39mS+vB4v0ubsgCmL/JIyrbtsnUvi1ITb4WjUyEc5J3dIHFnPeMrGe9eMgunScS59Quqw==}
     engines: {node: '>=24.0.0'}
 
   '@esbuild/aix-ppc64@0.28.2':
@@ -1130,6 +1131,8 @@ snapshots:
     optional: true
 
   '@cs2-toolkit/game-data@0.1.1': {}
+
+  '@cs2-toolkit/gsi@0.1.0': {}
 
   '@esbuild/aix-ppc64@0.28.2':
     optional: true

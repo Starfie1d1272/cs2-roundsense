@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { recommendPolicyV3 } from '@roundsense/economy-advisor';
-import type { GsiPayload } from '@roundsense/gsi-protocol';
+import type { GsiPlayerPayload, GsiRoundPhase } from '@cs2-toolkit/gsi';
 import { PolicyStateTracker } from './policy-state.js';
 
-const payload = (round = 2, phase = 'freezetime', name = 'de_mirage'): GsiPayload => ({
+const payload = (
+  round = 2,
+  phase: GsiRoundPhase = 'freezetime',
+  name = 'de_mirage',
+): GsiPlayerPayload => ({
   map: {
     name,
     round,
@@ -132,6 +136,71 @@ describe('inventory FACT boundary', () => {
         .player.inventory.status,
     ).toBe('UNKNOWN');
   });
+
+  it('never treats degraded player coverage (e.g. corrupted weapons/defusekit) as complete empty inventory', () => {
+    const tracker = new PolicyStateTracker();
+    const full = payload();
+    full.player!.weapons = { rifle: { name: 'weapon_ak47', type: 'Rifle' } };
+    expect(tracker.observe(full, 1, undefined, { player: 'present' }).player.inventory.status).toBe(
+      'OBSERVED',
+    );
+
+    const degraded = payload();
+    degraded.player!.weapons = {};
+    const afterDegraded = tracker.observe(degraded, 2, undefined, { player: 'degraded' });
+    expect(afterDegraded.player.inventory.status).toBe('TRACKED');
+    expect(afterDegraded.player.inventory.value?.primary).toBe('ak47');
+    expect(afterDegraded.round.score).toEqual({
+      status: 'OBSERVED',
+      value: { ct: 1, t: 0 },
+      source: 'map.team_*.score',
+      asOfSeq: 2,
+    });
+
+    const coldDegraded = new PolicyStateTracker().observe(degraded, 1, undefined, {
+      player: 'degraded',
+    });
+    expect(coldDegraded.player.inventory.status).toBe('UNKNOWN');
+  });
+
+  it('clears lastCompleteInventory across round transitions and player identity changes', () => {
+    const tracker = new PolicyStateTracker();
+    const r5 = payload(5, 'freezetime');
+    r5.player!.steamid = '76561198000000001';
+    r5.player!.weapons = { rifle: { name: 'weapon_ak47', type: 'Rifle' } };
+    expect(tracker.observe(r5, 1, undefined, { player: 'present' }).player.inventory.status).toBe(
+      'OBSERVED',
+    );
+
+    // Same round, partial/degraded -> TRACKED
+    const r5Degraded = payload(5, 'freezetime');
+    r5Degraded.player!.steamid = '76561198000000001';
+    r5Degraded.player!.weapons = {};
+    expect(
+      tracker.observe(r5Degraded, 2, undefined, { player: 'degraded' }).player.inventory.status,
+    ).toBe('TRACKED');
+
+    // New round (round 6) starting with degraded weapons -> must NOT inherit round 5 inventory
+    const r6Degraded = payload(6, 'freezetime');
+    r6Degraded.player!.steamid = '76561198000000001';
+    r6Degraded.player!.weapons = {};
+    expect(
+      tracker.observe(r6Degraded, 3, undefined, { player: 'degraded' }).player.inventory.status,
+    ).toBe('UNKNOWN');
+
+    // Identity change within same round -> must NOT inherit previous player's inventory
+    const r6Complete = payload(6, 'freezetime');
+    r6Complete.player!.steamid = '76561198000000001';
+    r6Complete.player!.weapons = { rifle: { name: 'weapon_ak47', type: 'Rifle' } };
+    expect(
+      tracker.observe(r6Complete, 4, undefined, { player: 'present' }).player.inventory.status,
+    ).toBe('OBSERVED');
+
+    const r6OtherPlayer = payload(6, 'freezetime');
+    r6OtherPlayer.player!.steamid = '76561198000000002';
+    r6OtherPlayer.player!.weapons = undefined;
+    expect(tracker.observe(r6OtherPlayer, 5).player.inventory.status).toBe('UNKNOWN');
+  });
 });
 
 describe('normal-player-only state', () => {
@@ -144,7 +213,10 @@ describe('normal-player-only state', () => {
 
   it('does not consume spectator-only payload blocks', () => {
     const normal = new PolicyStateTracker().observe(payload(), 1);
-    const withOracle = payload() as GsiPayload & { allplayers: unknown; phase_countdowns: unknown };
+    const withOracle = payload() as GsiPlayerPayload & {
+      allplayers: unknown;
+      phase_countdowns: unknown;
+    };
     withOracle.allplayers = { enemy: { state: { money: 16000 } } };
     withOracle.phase_countdowns = { phase_ends_in: '99.9' };
     const observed = new PolicyStateTracker().observe(withOracle, 1);

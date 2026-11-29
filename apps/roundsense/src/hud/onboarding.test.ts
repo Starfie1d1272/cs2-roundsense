@@ -2,9 +2,9 @@ import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { gsiCfgFileName } from '@roundsense/gsi-protocol';
 import {
   canRestoreGsiConfig,
+  gsiCfgFileName,
   CS2_CFG_RELATIVE,
   CS2_EXECUTABLE_RELATIVE,
   discoverCs2,
@@ -153,6 +153,47 @@ describe('CS2 Steam discovery', () => {
     });
     expect(fromCfg.status).toBe('FOUND');
     if (fromCfg.status === 'FOUND') expect(fromCfg.install.installPath).toBe(cs2Root);
+  });
+
+  it('treats legacy 2-space/12-space formatted RoundSense CFG as READY without unnecessary reinstall', async () => {
+    const root = await makeTempDir();
+    const { cfgDirectory } = await createFakeCs2Install(join(root, 'CS2'));
+    const legacyCfg = [
+      '"RoundSense v.0.1"',
+      '{',
+      '  "uri" "http://127.0.0.1:3001/"',
+      '  "timeout" "1.1"',
+      '  "buffer" "0.1"',
+      '  "throttle" "0.2"',
+      '  "heartbeat" "1.0"',
+      '  "auth"',
+      '  {',
+      '  "token" "tok-legacy"',
+      '  }',
+      '  "output"',
+      '  {',
+      '  "precision_time" "3"',
+      '  "precision_position" "1"',
+      '  "precision_vector" "3"',
+      '  }',
+      '  "data"',
+      '  {',
+      '    "provider"            "1"',
+      '    "map"            "1"',
+      '    "map_round_wins"            "1"',
+      '    "round"            "1"',
+      '    "player_id"            "1"',
+      '    "player_state"            "1"',
+      '    "player_weapons"            "1"',
+      '    "player_match_stats"            "1"',
+      '  }',
+      '}',
+      '',
+    ].join('\n');
+    await writeFile(join(cfgDirectory, gsiCfgFileName()), legacyCfg, 'utf8');
+
+    const inspection = await inspectGsiConfig({ cfgDirectory, token: 'tok-legacy', port: 3001 });
+    expect(inspection.status).toBe('READY');
   });
 
   it('flags only same-port third-party GSI configs as conflicts while ignoring different ports', async () => {

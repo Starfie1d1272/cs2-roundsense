@@ -3,8 +3,9 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createGsiReceiver, type GsiReceipt } from '@roundsense/gsi-protocol';
-import { HudRuntime, type HudSettings } from './model.js';
+import { toPlayerView } from '@cs2-toolkit/gsi';
+import { createGsiReceiver } from '@cs2-toolkit/gsi/node';
+import { HudRuntime, type HudObservationInput, type HudSettings } from './model.js';
 import { buildPreviewSnapshot, isPreviewScenarioId } from './preview.js';
 import { parseHudSettings } from './settings.js';
 import {
@@ -159,21 +160,37 @@ export async function startHudService(options: HudServiceOptions) {
   };
 
   const gsi = createGsiReceiver({
-    token: options.token,
+    host: '127.0.0.1',
+    port: options.gsiPort ?? 3001,
+    auth: { token: options.token },
     maxBodyBytes: 64 * 1024,
-    onPayload: (receipt) => {
+    requestTimeoutMs: 5000,
+    onFrame: (frame) => {
       lastAcceptedAtMs = Date.now();
+      if (!frame.result.ok) return;
       try {
-        runtime.observe(receipt);
-      } catch {
+        runtime.observe({
+          seq: frame.seq,
+          receivedAtWallClock: frame.receivedAt,
+          receivedAtMonotonicNs: frame.receivedMonotonicNs,
+          payload: toPlayerView(frame.result.payload),
+          coverage: frame.result.coverage,
+        });
+      } catch (error) {
+        // Keep local catch so SSE clients still receive updated gsiHealth via broadcast().
         consumerErrors++;
+        console.error('[hud-gsi:onFrame]', error);
       }
       broadcast();
     },
-    onReject: (_status, reason) => {
+    onReject: (info) => {
       lastRejectAtMs = Date.now();
-      lastRejectReason = reason;
+      lastRejectReason = info.reason;
       broadcast();
+    },
+    onError: (error, source) => {
+      consumerErrors++;
+      console.error(`[hud-gsi:${source}]`, error);
     },
   });
 
@@ -465,7 +482,6 @@ export async function startHudService(options: HudServiceOptions) {
     response.writeHead(404).end();
   });
   web.requestTimeout = 5000;
-  gsi.server.requestTimeout = 5000;
   const listen = (server: typeof web, port: number) =>
     new Promise<void>((resolve, reject) => {
       const onError = (error: Error) => reject(error);
@@ -475,11 +491,12 @@ export async function startHudService(options: HudServiceOptions) {
         resolve();
       });
     });
+  let gsiAddress: { host: string; port: number };
   try {
-    await listen(gsi.server, options.gsiPort ?? 3001);
+    gsiAddress = await gsi.listen();
     await listen(web, options.webPort ?? 3100);
   } catch (error) {
-    gsi.server.close();
+    await gsi.close().catch(() => undefined);
     web.close();
     throw error;
   }
@@ -487,11 +504,11 @@ export async function startHudService(options: HudServiceOptions) {
   // renderer's lease. Slow subscribers get at most one pending latest state.
   const timer = setInterval(broadcast, 500);
   return {
-    gsiPort: (gsi.server.address() as { port: number }).port,
+    gsiPort: gsiAddress.port,
     webPort: (web.address() as { port: number }).port,
     snapshot,
     // Shared entry for deterministic replay/QA; production uses the receiver.
-    observe: (receipt: GsiReceipt) => {
+    observe: (receipt: HudObservationInput) => {
       runtime.observe(receipt);
       broadcast();
     },

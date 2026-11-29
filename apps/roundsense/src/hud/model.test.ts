@@ -1,12 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_RULES, type EconomyRules, recommendPolicyV3 } from '@roundsense/economy-advisor';
-import type { GsiPayload, GsiReceipt } from '@roundsense/gsi-protocol';
+import type { GsiPlayerPayload } from '@cs2-toolkit/gsi';
 import { tick } from '../engine.js';
 import { PolicyStateTracker } from '../policy-state.js';
-import { DEFAULT_HUD_SETTINGS, HUD_STALE_AFTER_MS, HudRuntime } from './model.js';
+import {
+  DEFAULT_HUD_SETTINGS,
+  HUD_STALE_AFTER_MS,
+  HudRuntime,
+  type HudObservationInput,
+} from './model.js';
 
 const SELF = '76561198000000001';
-function payload(over: Partial<GsiPayload> = {}): GsiPayload {
+function payload(over: Partial<GsiPlayerPayload> = {}): GsiPlayerPayload {
   return {
     provider: { appid: 730, steamid: SELF },
     map: {
@@ -28,7 +33,7 @@ function payload(over: Partial<GsiPayload> = {}): GsiPayload {
     ...over,
   };
 }
-function receipt(data: GsiPayload = payload(), seq = 0, timeMs = 0): GsiReceipt {
+function receipt(data: GsiPlayerPayload = payload(), seq = 0, timeMs = 0): HudObservationInput {
   return {
     payload: data,
     seq,
@@ -154,16 +159,19 @@ describe('live HUD semantics', () => {
     }
   });
 
-  it.each(['live', 'over', undefined])('does not open a HUD when first observed in %s', (phase) => {
-    const runtime = new HudRuntime();
-    runtime.observe(receipt(payload({ round: { phase } })));
-    expect(runtime.snapshot(0n)).toMatchObject({
-      visible: false,
-      options: [],
-      money: null,
-      hiddenReason: 'outside-freezetime',
-    });
-  });
+  it.each(['live', 'over', undefined] as const)(
+    'does not open a HUD when first observed in %s',
+    (phase) => {
+      const runtime = new HudRuntime();
+      runtime.observe(receipt(payload({ round: { phase } })));
+      expect(runtime.snapshot(0n)).toMatchObject({
+        visible: false,
+        options: [],
+        money: null,
+        hiddenReason: 'outside-freezetime',
+      });
+    },
+  );
 
   it('keeps the opening strategy through purchases and hides five seconds after unfreeze', () => {
     const runtime = new HudRuntime();
@@ -179,7 +187,7 @@ describe('live HUD semantics', () => {
       options: opening.options,
     });
 
-    const live = { ...bought, round: { phase: 'live' } };
+    const live: GsiPlayerPayload = { ...bought, round: { phase: 'live' } };
     runtime.observe(receipt(live, 2, 1000));
     runtime.observe(receipt(live, 3, 5700));
     expect(runtime.snapshot(5_999_000_000n)).toMatchObject({

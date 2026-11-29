@@ -1,4 +1,4 @@
-import type { GsiPayload } from '@roundsense/gsi-protocol';
+import type { GsiPlayerPayload } from '@cs2-toolkit/gsi';
 import { DEFAULT_HUD_SETTINGS, HudRuntime, type HudSettings, type HudSnapshot } from './model.js';
 
 export type PreviewScenarioId = 'ct-mid' | 'retained-rifle' | 't-rich' | 'ct-save-awp' | 'pistol';
@@ -15,9 +15,9 @@ export function isPreviewScenarioId(value: string): value is PreviewScenarioId {
   return PREVIEW_SCENARIO_IDS.has(value);
 }
 
-function previewPayloadFor(id: PreviewScenarioId): GsiPayload {
+function previewPayloadFor(id: PreviewScenarioId): GsiPlayerPayload {
   const self = '76561198000000001';
-  const base: GsiPayload = {
+  const base: GsiPlayerPayload = {
     provider: { appid: 730, steamid: self },
     map: {
       name: 'de_dust2',

@@ -2,7 +2,7 @@
 import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { generateToken } from '@roundsense/gsi-protocol';
+import { generateGsiToken } from '@cs2-toolkit/gsi/node';
 import { startHudService } from './server.js';
 import { parseHudSettings } from './settings.js';
 import { DEFAULT_HUD_SETTINGS } from './model.js';
@@ -47,7 +47,7 @@ if (flags.has('--help')) {
     try {
       token = (await readFile(tokenPath, 'utf8')).trim();
     } catch {
-      token = generateToken();
+      token = generateGsiToken();
     }
   }
   if (!token || /["\r\n\\]/.test(token))

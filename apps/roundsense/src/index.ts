@@ -4,11 +4,11 @@
  *
  *   pnpm --filter @roundsense/roundsense start [--token <t>] [--port 3001]
  *
- * Add to CS2 (or use gamestate_integration_roundsense.cfg from
- * packages/gsi-protocol):
+ * Add to CS2 (or use gamestate_integration_roundsense.cfg):
  *   gamestate_integration_roundsense.cfg → http://127.0.0.1:3001
  */
-import { createGsiReceiver } from '@roundsense/gsi-protocol';
+import { toPlayerView } from '@cs2-toolkit/gsi';
+import { createGsiReceiver } from '@cs2-toolkit/gsi/node';
 import { C4StateMachine } from '@roundsense/c4-estimator';
 import { tick } from './engine.js';
 import { toC4Observation } from './observation.js';
@@ -73,20 +73,35 @@ const policyTracker = new PolicyStateTracker();
 let lastAdviceAtNs: bigint | null = null;
 
 const receiver = createGsiReceiver({
-  token,
-  onPayload: (receipt) => {
-    machine.observe(toC4Observation(receipt));
+  host: '127.0.0.1',
+  port,
+  auth: token ? { token } : { mode: 'none' },
+  onFrame: (frame) => {
+    if (!frame.result.ok) return;
+    const view = toPlayerView(frame.result.payload);
+    machine.observe(
+      toC4Observation({
+        seq: frame.seq,
+        receivedAtWallClock: frame.receivedAt,
+        receivedAtMonotonicNs: frame.receivedMonotonicNs,
+        payload: view,
+      }),
+    );
 
     // Advice line: payload-driven throttle, at most every 5s measured on the
     // receipt's monotonic clock (wall clock is only for display).
-    const advice = tick(receipt.payload, { tracker: policyTracker, seq: receipt.seq });
+    const advice = tick(view, {
+      tracker: policyTracker,
+      seq: frame.seq,
+      coverage: frame.result.coverage,
+    });
     if (
       advice &&
-      (lastAdviceAtNs === null || receipt.receivedAtMonotonicNs - lastAdviceAtNs >= 5_000_000_000n)
+      (lastAdviceAtNs === null || frame.receivedMonotonicNs - lastAdviceAtNs >= 5_000_000_000n)
     ) {
-      lastAdviceAtNs = receipt.receivedAtMonotonicNs;
+      lastAdviceAtNs = frame.receivedMonotonicNs;
       console.log(
-        `[${new Date(receipt.receivedAtWallClock).toLocaleTimeString()}] ${advice.side} r${advice.roundNumber} money=$${advice.money} policy=${advice.policy.status}`,
+        `[${new Date(frame.receivedAt).toLocaleTimeString()}] ${advice.side} r${advice.roundNumber} money=$${advice.money} policy=${advice.policy.status}`,
       );
       for (const option of advice.policy.options) {
         console.log(
@@ -97,10 +112,13 @@ const receiver = createGsiReceiver({
         console.log(`    UNKNOWN: ${advice.policy.unresolved.join('; ')}`);
     }
   },
-  onReject: (code, reason) => console.warn(`[reject] ${code} ${reason}`),
+  onReject: (info) => console.warn(`[reject] ${info.statusCode} ${info.reason}`),
+  onError: (err, source) => console.error(`[gsi:${source}]`, err),
 });
 
-receiver.server.listen(port, '127.0.0.1', () => {
-  console.log(`RoundSense listening on http://127.0.0.1:${port}${token ? ', token auth' : ''}`);
-  console.log('GSI cfg (packages/gsi-protocol): gamestate_integration_roundsense.cfg');
+void receiver.listen().then((addr) => {
+  console.log(
+    `RoundSense listening on http://${addr.host}:${addr.port}${token ? ', token auth' : ''}`,
+  );
+  console.log('GSI cfg: gamestate_integration_roundsense.cfg');
 });

@@ -1,12 +1,8 @@
 import { mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import {
-  createGsiReceiver,
-  NdjsonWriter,
-  renderGsiCfg,
-  generateToken,
-  sanitizePayload,
-} from '@roundsense/gsi-protocol';
+import { PLAYER_COMPONENTS, renderGsiCfg } from '@cs2-toolkit/gsi';
+import { createGsiReceiver, generateGsiToken } from '@cs2-toolkit/gsi/node';
+import { NdjsonWriter } from './ndjson.js';
 
 interface CliArgs {
   port: number;
@@ -47,15 +43,35 @@ Usage: tsx src/index.ts [options]
   return args;
 }
 
+function renderRecorderCfg(options: {
+  host: string;
+  port: number;
+  bufferMs?: number;
+  throttleMs?: number;
+  token: string;
+}): string {
+  return renderGsiCfg({
+    name: 'RoundSense v.0.1',
+    uri: `http://${options.host}:${options.port}/`,
+    timeout: 1.1,
+    buffer: (options.bufferMs ?? 100) / 1000,
+    throttle: (options.throttleMs ?? 500) / 1000,
+    heartbeat: 60.0,
+    token: options.token,
+    components: PLAYER_COMPONENTS,
+  });
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
 
   if (args.printCfg) {
-    const token = args.token ?? generateToken();
-    const cfg = renderGsiCfg({
-      uri: `http://${args.host}:${args.port}/`,
-      buffer: (args.bufferMs ?? 100) / 1000,
-      throttle: (args.throttleMs ?? 500) / 1000,
+    const token = args.token ?? generateGsiToken();
+    const cfg = renderRecorderCfg({
+      host: args.host,
+      port: args.port,
+      bufferMs: args.bufferMs,
+      throttleMs: args.throttleMs,
       token,
     });
     console.log(cfg);
@@ -66,7 +82,7 @@ async function main() {
     return;
   }
 
-  const token = args.token ?? generateToken();
+  const token = args.token ?? generateGsiToken();
   const outPath =
     args.out ?? join('recordings', `gsi-${new Date().toISOString().replace(/[:.]/g, '-')}.ndjson`);
   mkdirSync(dirname(outPath), { recursive: true });
@@ -76,51 +92,79 @@ async function main() {
     throttleMs: args.throttleMs ?? 500,
     tokenConfigured: true,
   };
-  const writer = new NdjsonWriter(outPath, gsi, (err) => console.error('[writer]', err));
+  let expectedSeq = 0;
+  let droppedFrames = false;
+  let recorderFailed = false;
 
-  const handle = createGsiReceiver({
-    token,
-    onPayload: (receipt) => {
+  const writer = new NdjsonWriter(outPath, gsi, {
+    onError: (err) => {
+      recorderFailed = true;
+      console.error('[writer]', err);
+    },
+  });
+
+  const receiver = createGsiReceiver({
+    host: args.host,
+    port: args.port,
+    auth: { token },
+    onFrame: (frame) => {
+      if (frame.seq !== expectedSeq) {
+        droppedFrames = true;
+        console.error(`[recv] sequence gap: expected seq=${expectedSeq}, got seq=${frame.seq}`);
+      }
+      expectedSeq = frame.seq + 1;
+      const payload = frame.result.ok ? frame.result.payload : undefined;
       const seq = writer.write({
-        receivedAtWallClock: receipt.receivedAtWallClock,
-        receivedAtMonotonicNs: receipt.receivedAtMonotonicNs.toString(),
-        providerTimestamp: receipt.payload.provider?.timestamp,
-        build: receipt.payload.provider
+        seq: frame.seq,
+        receivedAtWallClock: frame.receivedAt,
+        receivedAtMonotonicNs: frame.receivedMonotonicNs.toString(),
+        providerTimestamp: payload?.provider?.timestamp,
+        build: payload?.provider
           ? {
-              providerName: receipt.payload.provider.name,
-              appid: receipt.payload.provider.appid,
-              version: receipt.payload.provider.version,
+              providerName: payload.provider.name,
+              appid: payload.provider.appid,
+              version: payload.provider.version,
             }
           : undefined,
-        payload: sanitizePayload(receipt.payload),
+        payload: frame.rawPayload,
       });
       console.log(`[recv] seq=${seq} → ${outPath}`);
     },
-    onReject: (code, reason) => console.warn(`[reject] ${code} ${reason}`),
+    onReject: (info) => console.warn(`[reject] ${info.statusCode} ${info.reason}`),
+    onError: (err, source) => {
+      recorderFailed = true;
+      console.error(`[receiver:${source}]`, err);
+    },
   });
 
-  handle.server.listen(args.port, args.host, () => {
-    const cfg = renderGsiCfg({
-      uri: `http://${args.host}:${args.port}/`,
-      buffer: (args.bufferMs ?? 100) / 1000,
-      throttle: (args.throttleMs ?? 500) / 1000,
-      token,
-    });
-    console.log(`RoundSense GSI recorder listening on http://${args.host}:${args.port}/`);
-    console.log(`NDJSON → ${resolve(outPath)}`);
-    console.log(`Token: ${token}`);
-    console.log('── gamestate_integration_roundsense.cfg (Windows CS2) ──');
-    console.log(cfg);
-    console.log(
-      '── (place the cfg above into <Steam>/steamapps/common/Counter-Strike 2/game/csgo/cfg/) ──',
-    );
+  const addr = await receiver.listen();
+  const cfg = renderRecorderCfg({
+    host: addr.host,
+    port: addr.port,
+    bufferMs: args.bufferMs,
+    throttleMs: args.throttleMs,
+    token,
   });
+  console.log(`RoundSense GSI recorder listening on http://${addr.host}:${addr.port}/`);
+  console.log(`NDJSON → ${resolve(outPath)}`);
+  console.log(`Token: ${token}`);
+  console.log('── gamestate_integration_roundsense.cfg (Windows CS2) ──');
+  console.log(cfg);
+  console.log(
+    '── (place the cfg above into <Steam>/steamapps/common/Counter-Strike 2/game/csgo/cfg/) ──',
+  );
 
   const shutdown = async (signal: string) => {
     console.log(`\n[${signal}] shutting down…`);
-    handle.server.close();
-    await writer.close();
-    process.exit(0);
+    try {
+      await receiver.close();
+      await writer.close();
+    } catch (err) {
+      recorderFailed = true;
+      console.error('[shutdown]', err);
+    }
+    const exitCode = recorderFailed || droppedFrames || writer.failure() !== null ? 1 : 0;
+    process.exit(exitCode);
   };
   process.on('SIGINT', () => void shutdown('SIGINT'));
   process.on('SIGTERM', () => void shutdown('SIGTERM'));

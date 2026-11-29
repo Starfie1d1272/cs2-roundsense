@@ -11,10 +11,18 @@ import {
   recommendPolicyV3,
   type SpendingGuidance,
 } from '@roundsense/economy-advisor';
-import type { GsiPayload, GsiReceipt } from '@roundsense/gsi-protocol';
+import { isLocalPlayer, type GsiCoverage, type GsiPlayerPayload } from '@cs2-toolkit/gsi';
 import type { ItemId } from '@roundsense/shared-types';
 import { inventoryFrom } from '../inventory.js';
 import { PolicyStateTracker } from '../policy-state.js';
+
+export interface HudObservationInput {
+  seq: number;
+  receivedAtWallClock: string;
+  receivedAtMonotonicNs: bigint;
+  payload: GsiPlayerPayload;
+  coverage?: Pick<GsiCoverage, 'player'>;
+}
 
 export interface HudSettings {
   awpPriority: 'NEUTRAL' | 'PREFER' | 'SAVE_FOR_AWP';
@@ -185,26 +193,25 @@ type RoundAdvice = Pick<
   | 'options'
 >;
 
-function gameHiddenReason(payload: GsiPayload): HudHiddenReason | null {
+function gameHiddenReason(payload: GsiPlayerPayload): HudHiddenReason | null {
   if (
     payload.map?.phase !== 'live' ||
     payload.player?.activity !== 'playing' ||
     payload.provider?.appid !== 730
   )
     return 'not-playing';
-  if (!payload.provider.steamid || payload.player.steamid !== payload.provider.steamid)
-    return 'not-self';
+  if (!isLocalPlayer(payload)) return 'not-self';
   return payload.map.mode === 'competitive' ? null : 'not-competitive';
 }
 
-function playerSide(payload: GsiPayload | undefined): HudSnapshot['side'] {
+function playerSide(payload: GsiPlayerPayload | undefined): HudSnapshot['side'] {
   const team = payload?.player?.team;
   return team === 'CT' || team === 'T' ? team : null;
 }
 
 interface LockedOpening {
   key: string | null;
-  receipt: GsiReceipt;
+  receipt: HudObservationInput;
   observed: PolicyV3State;
   side: HudSnapshot['side'];
   content: RoundAdvice;
@@ -214,7 +221,7 @@ interface LockedOpening {
 /** Owns GSI continuity and locks the first usable opening state for each round. */
 export class HudRuntime {
   private tracker = new PolicyStateTracker();
-  private receipt: GsiReceipt | null = null;
+  private receipt: HudObservationInput | null = null;
   private round: number | null = null;
   private advice: LockedOpening | null = null;
   private identity = '';
@@ -226,7 +233,7 @@ export class HudRuntime {
     private readonly rules: EconomyRules = DEFAULT_RULES,
   ) {}
 
-  observe(receipt: GsiReceipt): void {
+  observe(receipt: HudObservationInput): void {
     const providerId = receipt.payload.provider?.steamid ?? this.identity.split('/')[0] ?? '';
     const id = `${providerId}/${receipt.payload.player?.steamid ?? providerId}`;
     const gap =
@@ -242,7 +249,7 @@ export class HudRuntime {
     this.identity = id;
     this.integrityLost = false;
     this.receipt = receipt;
-    const state = this.tracker.observe(receipt.payload, receipt.seq);
+    const state = this.tracker.observe(receipt.payload, receipt.seq, undefined, receipt.coverage);
     this.round = state.round.number.value ?? null;
     this.observeRoundAdvice(receipt, state);
     this.revision++;
@@ -261,7 +268,7 @@ export class HudRuntime {
     this.revision++;
   }
 
-  private observeRoundAdvice(receipt: GsiReceipt, state: PolicyV3State): void {
+  private observeRoundAdvice(receipt: HudObservationInput, state: PolicyV3State): void {
     const { payload } = receipt;
     const side = playerSide(payload);
     const key = this.round === null ? null : JSON.stringify([payload.map?.name, this.round, side]);
@@ -294,7 +301,7 @@ export class HudRuntime {
   }
 
   private buildAdvice(
-    receipt: GsiReceipt,
+    receipt: HudObservationInput,
     observed: PolicyV3State,
     side: HudSnapshot['side'],
   ): RoundAdvice {
@@ -311,7 +318,7 @@ export class HudRuntime {
     };
     // A complete current inventory is required for a live purchasing card.
     // Never retain last round's inventory when the current payload omits it.
-    const current = inventoryFrom(receipt.payload);
+    const current = inventoryFrom(receipt.payload, receipt.coverage);
     if (!current)
       state.player.inventory = {
         status: 'UNKNOWN',

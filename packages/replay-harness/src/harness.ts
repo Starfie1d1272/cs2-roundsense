@@ -1,7 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { C4StateMachine, type C4Event, type C4MachineState } from '@roundsense/c4-estimator';
-import type { RecordEnvelope } from '@roundsense/gsi-protocol';
-import { normalizeRecord } from './normalize.js';
+import { normalizeRecord, type ReplayRecord } from './normalize.js';
+
+export type { ReplayRecord } from './normalize.js';
 
 export interface HarnessResult {
   events: C4Event[];
@@ -17,7 +18,7 @@ export interface HarnessResult {
  * envelope, so identical input yields identical output (acceptance: 相同
  * fixture 多次回放得到相同结果).
  */
-export function replayRecords(records: Iterable<RecordEnvelope>): HarnessResult {
+export function replayRecords(records: Iterable<ReplayRecord>): HarnessResult {
   const machine = new C4StateMachine();
   let recordCount = 0;
   for (const record of records) {
@@ -29,15 +30,15 @@ export function replayRecords(records: Iterable<RecordEnvelope>): HarnessResult 
   return { events: machine.events, finalState: machine.state, recordCount, counts };
 }
 
-export function parseNdjsonLine(line: string): RecordEnvelope | null {
+export function parseNdjsonLine(line: string): ReplayRecord | null {
   const trimmed = line.trim();
   if (!trimmed) return null;
-  return JSON.parse(trimmed) as RecordEnvelope;
+  return JSON.parse(trimmed) as ReplayRecord;
 }
 
 export async function replayNdjsonFile(path: string): Promise<HarnessResult> {
   const text = await readFile(path, 'utf8');
-  const records: RecordEnvelope[] = [];
+  const records: ReplayRecord[] = [];
   for (const line of text.split('\n')) {
     const record = parseNdjsonLine(line);
     if (record) records.push(record);
