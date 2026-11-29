@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { replayNdjsonFile, replayRecords, fixturePath, type RecordEnvelope } from './harness.js';
+import { replayNdjsonFile, replayRecords, fixturePath, type ReplayRecord } from './harness.js';
 
 const FIXTURES = [
   'plant-explode.ndjson',
@@ -71,11 +71,10 @@ describe('replay harness — deterministic', () => {
   });
 
   it('handles empty lines gracefully', () => {
-    const env = (): RecordEnvelope => ({
+    const env = (): ReplayRecord => ({
       seq: 0,
       receivedAtWallClock: '2026-08-06T12:00:00.000Z',
       receivedAtMonotonicNs: '1000000',
-      gsi: { bufferMs: 100, throttleMs: 500, tokenConfigured: true },
       payload: {},
     });
     const result = replayRecords([env(), env(), env()]);

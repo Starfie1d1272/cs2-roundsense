@@ -193,6 +193,15 @@ describe('C4StateMachine', () => {
     expect(m.state.state).toBe('defused');
   });
 
+  it('unknown bomb state does not establish round baseline before planted (unknown -> planted yields baseline_only)', () => {
+    const m = run([obs({ roundNumber: 12, roundPhase: 'live', bomb: 'unknown' })]);
+    expect(m.state.hasRoundBaseline).toBe(false);
+
+    m.observe(obs({ roundNumber: 12, roundPhase: 'live', bomb: 'planted' }));
+    expect(m.events.map((e) => e.type)).toEqual(['baseline_only']);
+    expect(m.state.state).toBe('planted_unknown');
+  });
+
   it('idle ignores explosion signals without a tracked plant (no fabrication)', () => {
     const m = run([
       obs({ roundNumber: 12, roundPhase: 'live', bomb: 'exploding' }), // joined very late

@@ -39,12 +39,23 @@ export interface AdviceTick {
 }
 
 export function tick(payload: GsiPlayerPayload, opts: EngineOptions): AdviceTick | null {
-  // The CLI owns one persistent tracker. Observe every normal-player receipt
-  // before deciding whether it is eligible to emit purchase advice, so live
-  // and terminal payloads can maintain lifecycle FACTs.
+  const local = isLocalPlayer(payload);
+  // Skip non-local player blocks before tracker.observe so spectating a teammate
+  // never pollutes PolicyStateTracker, while still allowing terminal `over`
+  // payloads (which may omit `player`) to record round outcomes without `player`.
+  if (!local) {
+    if (payload.round?.phase === 'over' && opts.tracker) {
+      opts.tracker.observe(
+        payload.player ? { ...payload, player: undefined } : payload,
+        opts.seq ?? 0,
+        opts.preference,
+        opts.coverage,
+      );
+    }
+    return null;
+  }
   const tracker = opts.tracker ?? new PolicyStateTracker();
   const policyState = tracker.observe(payload, opts.seq ?? 0, opts.preference, opts.coverage);
-  if (!isLocalPlayer(payload)) return null;
   const player = payload.player;
   const map = payload.map;
   const state = player?.state;

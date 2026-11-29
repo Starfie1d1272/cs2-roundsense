@@ -92,8 +92,15 @@ async function main() {
     throttleMs: args.throttleMs ?? 500,
     tokenConfigured: true,
   };
+  let expectedSeq = 0;
+  let droppedFrames = false;
+  let recorderFailed = false;
+
   const writer = new NdjsonWriter(outPath, gsi, {
-    onError: (err) => console.error('[writer]', err),
+    onError: (err) => {
+      recorderFailed = true;
+      console.error('[writer]', err);
+    },
   });
 
   const receiver = createGsiReceiver({
@@ -101,6 +108,11 @@ async function main() {
     port: args.port,
     auth: { token },
     onFrame: (frame) => {
+      if (frame.seq !== expectedSeq) {
+        droppedFrames = true;
+        console.error(`[recv] sequence gap: expected seq=${expectedSeq}, got seq=${frame.seq}`);
+      }
+      expectedSeq = frame.seq + 1;
       const payload = frame.result.ok ? frame.result.payload : undefined;
       const seq = writer.write({
         seq: frame.seq,
@@ -119,7 +131,10 @@ async function main() {
       console.log(`[recv] seq=${seq} → ${outPath}`);
     },
     onReject: (info) => console.warn(`[reject] ${info.statusCode} ${info.reason}`),
-    onError: (err, source) => console.error(`[receiver:${source}]`, err),
+    onError: (err, source) => {
+      recorderFailed = true;
+      console.error(`[receiver:${source}]`, err);
+    },
   });
 
   const addr = await receiver.listen();
@@ -141,9 +156,15 @@ async function main() {
 
   const shutdown = async (signal: string) => {
     console.log(`\n[${signal}] shutting down…`);
-    await receiver.close();
-    await writer.close();
-    process.exit(0);
+    try {
+      await receiver.close();
+      await writer.close();
+    } catch (err) {
+      recorderFailed = true;
+      console.error('[shutdown]', err);
+    }
+    const exitCode = recorderFailed || droppedFrames || writer.failure() !== null ? 1 : 0;
+    process.exit(exitCode);
   };
   process.on('SIGINT', () => void shutdown('SIGINT'));
   process.on('SIGTERM', () => void shutdown('SIGTERM'));

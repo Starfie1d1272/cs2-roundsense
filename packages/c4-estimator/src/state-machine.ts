@@ -1,4 +1,5 @@
-import type { C4EventType, C4State, GsiBombState } from '@roundsense/shared-types';
+import type { GsiRoundBombState } from '@cs2-toolkit/gsi';
+import type { C4EventType, C4State } from '@roundsense/shared-types';
 
 /**
  * Normalized observation extracted from a GSI payload (by replay-harness).
@@ -9,7 +10,7 @@ export interface C4Observation {
   roundNumber?: number;
   roundPhase?: string;
   mapPhase?: string;
-  bomb?: GsiBombState;
+  bomb?: GsiRoundBombState | null;
   receivedAtMonotonicNs: bigint;
   receivedAtWallClock: string;
 }
@@ -114,10 +115,14 @@ export class C4StateMachine {
     if (obs.roundPhase === 'freezetime') {
       this.st.hasRoundBaseline = true;
     }
-    if (obs.bomb && obs.bomb !== 'planted') {
+    if (obs.bomb && obs.bomb !== 'planted' && obs.bomb !== 'unknown') {
       this.st.hasRoundBaseline = true;
     }
-    if (obs.roundNumber !== undefined && this.st.roundNumber === obs.roundNumber) {
+    if (
+      obs.roundNumber !== undefined &&
+      this.st.roundNumber === obs.roundNumber &&
+      obs.bomb !== 'unknown'
+    ) {
       this.st.observationsInRound++;
     }
 

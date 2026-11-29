@@ -93,16 +93,43 @@ describe('V3 engine integration', () => {
     ).toBeNull();
   });
 
-  it('returns null when spectating another player (!isLocalPlayer)', () => {
+  it('returns null when spectating another player (!isLocalPlayer) without polluting tracker inventory', () => {
+    const tracker = new PolicyStateTracker();
+    const ownFull = basePayload({
+      player: {
+        steamid: SELF,
+        team: 'T',
+        state: { armor: 100, helmet: true, defusekit: false, money: 3000 },
+        weapons: { rifle: { name: 'weapon_ak47', type: 'Rifle' } },
+      },
+    });
+    expect(tick(ownFull, { tracker, seq: 1 })).not.toBeNull();
+
     const spectating = basePayload({
       player: {
         steamid: '76561198999999999',
         team: 'T',
-        state: { armor: 0, helmet: false, defusekit: false, money: 3000 },
-        weapons: {},
+        state: { armor: 100, helmet: true, defusekit: false, money: 16000 },
+        weapons: { rifle: { name: 'weapon_awp', type: 'SniperRifle' } },
       },
     });
-    expect(tick(spectating, { seq: 1 })).toBeNull();
+    expect(tick(spectating, { tracker, seq: 2 })).toBeNull();
+
+    const ownPartial = basePayload({
+      player: {
+        steamid: SELF,
+        team: 'T',
+        state: { armor: 100, helmet: true, defusekit: false, money: 3000 },
+        weapons: undefined,
+      },
+    });
+    const resumed = tick(ownPartial, { tracker, seq: 3 });
+    expect(resumed).not.toBeNull();
+    expect(resumed?.money).toBe(3000);
+    // Teammate's AWP must never leak into tracker; seq gap from skipped spectate leaves inventory UNKNOWN
+    const after = tracker.observe(ownPartial, 4);
+    expect(after.player.inventory.value?.primary).not.toBe('awp');
+    expect(after.player.inventory.status).toBe('UNKNOWN');
   });
 
   it('keeps missing loss counter UNKNOWN instead of assumed-1', () => {

@@ -1,6 +1,5 @@
 import type { GsiPlayerPayload } from '@cs2-toolkit/gsi';
 import type { C4Observation } from '@roundsense/c4-estimator';
-import type { GsiBombState } from '@roundsense/shared-types';
 
 export interface C4ObservationInput {
   seq: number;
@@ -19,7 +18,7 @@ export function toC4Observation(receipt: C4ObservationInput): C4Observation {
     roundNumber: receipt.payload.map?.round,
     roundPhase: receipt.payload.round?.phase,
     mapPhase: receipt.payload.map?.phase,
-    bomb: (receipt.payload.round?.bomb ?? null) as GsiBombState | null,
+    bomb: receipt.payload.round?.bomb ?? null,
     receivedAtMonotonicNs: receipt.receivedAtMonotonicNs,
     receivedAtWallClock: receipt.receivedAtWallClock,
   };

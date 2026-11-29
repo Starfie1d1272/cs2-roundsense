@@ -197,14 +197,14 @@ importers:
   apps/gsi-recorder:
     dependencies:
       '@cs2-toolkit/gsi':
-        specifier: file:../../.vendor/cs2-toolkit-gsi-0.1.0.tgz
-        version: file:.vendor/cs2-toolkit-gsi-0.1.0.tgz
+        specifier: 0.1.0
+        version: 0.1.0
 
   apps/roundsense:
     dependencies:
       '@cs2-toolkit/gsi':
-        specifier: file:../../.vendor/cs2-toolkit-gsi-0.1.0.tgz
-        version: file:.vendor/cs2-toolkit-gsi-0.1.0.tgz
+        specifier: 0.1.0
+        version: 0.1.0
       '@roundsense/c4-estimator':
         specifier: workspace:*
         version: link:../../packages/c4-estimator
@@ -227,6 +227,9 @@ importers:
 
   packages/c4-estimator:
     dependencies:
+      '@cs2-toolkit/gsi':
+        specifier: 0.1.0
+        version: 0.1.0
       '@roundsense/shared-types':
         specifier: workspace:*
         version: link:../shared-types
@@ -246,8 +249,8 @@ importers:
   packages/replay-harness:
     dependencies:
       '@cs2-toolkit/gsi':
-        specifier: file:../../.vendor/cs2-toolkit-gsi-0.1.0.tgz
-        version: file:.vendor/cs2-toolkit-gsi-0.1.0.tgz
+        specifier: 0.1.0
+        version: 0.1.0
       '@roundsense/c4-estimator':
         specifier: workspace:*
         version: link:../c4-estimator
@@ -348,9 +351,8 @@ packages:
     resolution: {integrity: sha512-zlTfpA3VWMLpkM+J3hG7EQAqBllkS3RC54VCkP4lGmg2jP/K7MqPKIsMfAeJv9wa1WpezOoAXMRNn8wrXezOhw==}
     engines: {node: '>=24.0.0'}
 
-  '@cs2-toolkit/gsi@file:.vendor/cs2-toolkit-gsi-0.1.0.tgz':
-    resolution: {integrity: sha512-nZ107e6PUvMahAhYuZ7Bx5zjWLZ8+SIIx2pyz98xuePCnz2jnk5tf3fIDFOnvSGAKV9hUcit4vEtMMy319YUOg==, tarball: file:.vendor/cs2-toolkit-gsi-0.1.0.tgz}
-    version: 0.1.0
+  '@cs2-toolkit/gsi@0.1.0':
+    resolution: {integrity: sha512-IbAMeiwNSieXy3Mub39mS+vB4v0ubsgCmL/JIyrbtsnUvi1ITb4WjUyEc5J3dIHFnPeMrGe9eMgunScS59Quqw==}
     engines: {node: '>=24.0.0'}
 
   '@esbuild/aix-ppc64@0.28.2':
@@ -1130,7 +1132,7 @@ snapshots:
 
   '@cs2-toolkit/game-data@0.1.1': {}
 
-  '@cs2-toolkit/gsi@file:.vendor/cs2-toolkit-gsi-0.1.0.tgz': {}
+  '@cs2-toolkit/gsi@0.1.0': {}
 
   '@esbuild/aix-ppc64@0.28.2':
     optional: true

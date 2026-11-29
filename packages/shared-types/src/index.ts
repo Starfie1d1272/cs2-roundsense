@@ -33,11 +33,6 @@ export const BOMB_EVENT_TYPES = [
 ] as const;
 export type BombEventType = (typeof BOMB_EVENT_TYPES)[number];
 
-/** `round.bomb` values observable via GSI (assumption A3; Valve doc lists
- * planted/exploded/defused, community observations add exploding/dropped). */
-export const GSI_BOMB_STATES = ['planted', 'exploding', 'exploded', 'defused', 'dropped'] as const;
-export type GsiBombState = (typeof GSI_BOMB_STATES)[number] | null;
-
 /** `round.phase` values (assumption A1). */
 export const ROUND_PHASES = ['freezetime', 'live', 'over'] as const;
 export type RoundPhase = (typeof ROUND_PHASES)[number] | string;

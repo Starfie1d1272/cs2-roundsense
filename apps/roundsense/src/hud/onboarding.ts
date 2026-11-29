@@ -308,6 +308,23 @@ function sha256(value: string | Buffer): string {
   return createHash('sha256').update(value).digest('hex');
 }
 
+function hasUtf8Bom(buf: Buffer): boolean {
+  return buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf;
+}
+
+/**
+ * Normalize non-semantic whitespace differences (e.g. legacy 2-space token
+ * indent and 12-space component padding vs single-space @cs2-toolkit/gsi output).
+ */
+function normalizeGsiCfgWhitespace(text: string): string {
+  return text
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((line) => line.trim().replace(/"\s+"/g, '" "'))
+    .filter((line) => line.length > 0)
+    .join('\n');
+}
+
 async function listOtherGsiFiles(cfgDirectory: string): Promise<string[]> {
   try {
     const entries = await readdir(cfgDirectory);
@@ -408,7 +425,11 @@ export async function inspectGsiConfig(options: GsiConfigOptions): Promise<GsiCo
   const expectedSha256 = sha256(expected);
   try {
     const actual = await readFile(path);
-    if (actual.equals(Buffer.from(expected, 'utf8')))
+    if (
+      !hasUtf8Bom(actual) &&
+      (actual.equals(Buffer.from(expected, 'utf8')) ||
+        normalizeGsiCfgWhitespace(actual.toString('utf8')) === normalizeGsiCfgWhitespace(expected))
+    )
       return { status: 'READY', path, expectedSha256, otherGsiFiles, conflictingGsiFiles };
     return {
       status: 'NEEDS_INSTALL',

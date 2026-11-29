@@ -69,6 +69,7 @@ function normalizeGsiMatchRound(
 export class PolicyStateTracker {
   private lastSeq: number | null = null;
   private mapName: string | undefined;
+  private playerSteamId: string | undefined;
   /** Raw 0-based GSI map.round tracked for lifecycle / terminal transition detection. */
   private rawRound: number | undefined;
   private integrity: PolicyV3State['history']['integrity'] = 'COLD_START';
@@ -87,12 +88,21 @@ export class PolicyStateTracker {
     const map = payload.map;
     const round = payload.round;
     const rawCurrent = map?.round;
+    const currentPlayerId = payload.player?.steamid;
+    const identityChanged =
+      currentPlayerId !== undefined &&
+      this.playerSteamId !== undefined &&
+      currentPlayerId !== this.playerSteamId;
+    const roundChanged =
+      rawCurrent !== undefined && this.rawRound !== undefined && rawCurrent !== this.rawRound;
     const mapChanged = this.mapName !== undefined && map?.name !== this.mapName;
     const sequenceGap = this.lastSeq !== null && seq !== this.lastSeq + 1;
     const restart =
       rawCurrent !== undefined && this.rawRound !== undefined && rawCurrent < this.rawRound;
-    if (mapChanged || restart || sequenceGap) {
+    if (mapChanged || restart || sequenceGap || identityChanged || roundChanged) {
       this.lastCompleteInventory = undefined;
+    }
+    if (mapChanged || restart || sequenceGap) {
       this.roundBaseline = false;
       this.sawPlanted = false;
       this.terminalRecordedFor = undefined;
@@ -205,6 +215,7 @@ export class PolicyStateTracker {
 
     this.lastSeq = seq;
     this.mapName = map?.name;
+    if (currentPlayerId !== undefined) this.playerSteamId = currentPlayerId;
     return {
       round: {
         number: observed(currentRound, 'map.round', seq),

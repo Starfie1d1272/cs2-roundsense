@@ -177,6 +177,7 @@ export async function startHudService(options: HudServiceOptions) {
           coverage: frame.result.coverage,
         });
       } catch (error) {
+        // Keep local catch so SSE clients still receive updated gsiHealth via broadcast().
         consumerErrors++;
         console.error('[hud-gsi:onFrame]', error);
       }
