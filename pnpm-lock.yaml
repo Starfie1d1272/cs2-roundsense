@@ -233,6 +233,9 @@ importers:
 
   packages/economy-advisor:
     dependencies:
+      '@cs2-toolkit/game-data':
+        specifier: file:../../vendor/cs2-toolkit-game-data-0.1.0.tgz
+        version: file:vendor/cs2-toolkit-game-data-0.1.0.tgz
       '@roundsense/shared-types':
         specifier: workspace:*
         version: link:../shared-types
@@ -346,6 +349,11 @@ packages:
     engines: {node: '>=14.21.3'}
     cpu: [x64]
     os: [win32]
+
+  '@cs2-toolkit/game-data@file:vendor/cs2-toolkit-game-data-0.1.0.tgz':
+    resolution: {integrity: sha512-PcC1eckUcQKE2dlyxBc379YJoYQLr2tddWkDt/nzM9yXNwVOXS95KPXnMkgy+1KBc6g6yUr7un/UWTNEX84vhQ==, tarball: file:vendor/cs2-toolkit-game-data-0.1.0.tgz}
+    version: 0.1.0
+    engines: {node: '>=24.0.0'}
 
   '@esbuild/aix-ppc64@0.28.2':
     resolution: {integrity: sha512-XExcO+dvLKvVtNTibSTBej1NCAbaGhWn9Ww1ZPx80qsahhPFe/8jgWP0IchNe0F3HwkU7n8ejhH8bjonqht8mQ==}
@@ -1121,6 +1129,8 @@ snapshots:
 
   '@biomejs/cli-win32-x64@2.6.9':
     optional: true
+
+  '@cs2-toolkit/game-data@file:vendor/cs2-toolkit-game-data-0.1.0.tgz': {}
 
   '@esbuild/aix-ppc64@0.28.2':
     optional: true

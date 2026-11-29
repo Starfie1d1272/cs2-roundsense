@@ -8,18 +8,11 @@
   "verifiedAt": "2026-08-06",
   "sources": [
     {
-      "name": "cs.fandom.com/wiki/Money",
-      "url": "https://counterstrike.fandom.com/wiki/Money",
-      "revision": "rev 186480 (2026-07-08)",
-      "accessed": "2026-08-06",
-      "notes": "回合结束奖励、连败奖励、击杀奖励、CT团队击杀奖励(Casual only)"
-    },
-    {
-      "name": "cs.fandom.com/wiki/Buy_Menu",
-      "url": "https://counterstrike.fandom.com/wiki/Buy_Menu",
-      "revision": "rev 177116 (2023-11-17)",
-      "accessed": "2026-08-06",
-      "notes": "CS2 购买价格; 修订早于 2024-2026 可能的补丁 — 待 Windows 游戏内核对"
+      "name": "@cs2-toolkit/game-data",
+      "url": "https://github.com/Starfie1d1272/cs2-toolkit",
+      "revision": "0.1.0",
+      "accessed": "2026-11-29",
+      "notes": "Canonical CS2 item prices, kill awards, buy teams, grenade limits, and competitive economy constants"
     },
     {
       "name": "cs2-demo-format corpus (player-economies.json startMoney 差分)",
@@ -29,38 +22,6 @@
       "notes": "experiments/economy-ledger/scripts/validate-corpus.ts 整数账本核验（唯一 validator），见 corpusValidation"
     }
   ],
-  "maxMoney": 16000,
-  "startMoney": 800,
-  "roundRewards": {
-    "winByElimination": 3250,
-    "winByTimeCt": 3250,
-    "winByBombDefusal": 3500,
-    "winByBombDetonation": 3500,
-    "lossBonusByStreak": [
-      1400,
-      1900,
-      2400,
-      2900,
-      3400
-    ],
-    "plantBonusT": 600,
-    "plantBonusPlayer": 300,
-    "defuseBonusPlayer": 300,
-    "ctTeamKillReward": 50,
-    "tkPenalty": 300
-  },
-  "prices": {
-    "kevlar": 650,
-    "kevlar_helmet": 1000,
-    "defuse_kit": 400,
-    "zeus": 200,
-    "smoke": 300,
-    "flash": 200,
-    "he": 300,
-    "molotov": 400,
-    "incendiary": 500,
-    "decoy": 50
-  },
   "roundTypeThresholds": {
     "ecoMaxSpend": 800,
     "semiMinSpend": 800,
@@ -81,8 +42,8 @@
     "lossBonusRule": "mp_starting_losses=1 → half starts count 1; loss +1 (cap 4); win decrement UNRESOLVED (corpus: payout-tier drop 1 across any win; candidate internal decrement 2 under documented update order; cap decrement runtime-unverified — see docs/experiments/loss-counter-runtime.md)",
     "buytime": "mp_buytime 20 counts from freeze end (H2): buys observed at freezeEnd+19.6s; exact close unverified (controlled test pending)",
     "moneySpent": "snapshot of native m_iCashSpentThisRound at round_freeze_end; excludes post-freeze buys/refunds; sellback semantics unresolved",
-    "pricesSource": "weapon prices from generated weapons.v2026-08-06.json (GameTracking-CS2 2e606a0b, incl. bizon 1300 2026 drop); non-weapon prices in this file",
-    "killRewardUnknown": "GSI cannot report kill weapons (capability-matrix §2); real-time path uses class aggregate from weapon table; unknown → explicit error, never 300"
+    "pricesSource": "objective item prices, kill awards, buy teams, grenade limits, and competitive constants are sourced from @cs2-toolkit/game-data",
+    "killRewardUnknown": "GSI cannot report kill weapons (capability-matrix §2); real-time path uses class aggregate derived from @cs2-toolkit/game-data snapshot; unknown → explicit error, never 300"
   },
-  "statusScope": "numeric-rules"
+  "statusScope": "product-policy"
 }

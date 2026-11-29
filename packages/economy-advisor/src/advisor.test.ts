@@ -1,5 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_RULES, economyRulesSchema, lossBonus, price, weaponIdToItem } from './rules.js';
+import {
+  CLASS_AWARD,
+  DEFAULT_GAME_DATA_SNAPSHOT,
+  DEFAULT_RULES,
+  deriveClassAwards,
+  economyRulesSchema,
+  grenadeCarryCap,
+  isItemLegalForSide,
+  killReward,
+  loadRules,
+  lossBonus,
+  MAX_GRENADE_CARRY,
+  price,
+  resolveEconomySnapshot,
+  weaponClassOf,
+  weaponIdToItem,
+} from './rules.js';
 import { projectNextRoundMoney, killRewardsTotal, goalTargetCost } from './projection.js';
 import { classifyPurchase } from './round-type.js';
 import { recommend, fulfillsLoadoutGoal, resultingLoadout, planPurchases } from './advisor.js';
@@ -739,5 +755,55 @@ describe('weapon mapping completeness (Review Fix)', () => {
     expect(weaponIdToItem('weapon_ak47')).toBe('ak47');
     expect(weaponIdToItem('weapon_mp9')).toBe('mp9');
     expect(weaponIdToItem('weapon_m4a1_silencer')).toBe('m4a1s');
+  });
+});
+
+describe('@cs2-toolkit/game-data integration', () => {
+  it('resolves realtime snapshot with explicit allowRealtimeFallback and hydrates DEFAULT_RULES', () => {
+    const resolved = resolveEconomySnapshot({ mode: 'realtime', allowRealtimeFallback: true });
+    expect(resolved.snapshot).not.toBeNull();
+    expect(DEFAULT_RULES.snapshotRevision).toBe(resolved.revision);
+    expect(DEFAULT_RULES.snapshotRevision).toBe(DEFAULT_GAME_DATA_SNAPSHOT.manifest.revision);
+  });
+
+  it('derives CLASS_AWARD deterministically from the active snapshot and reflects C4=0 correction', () => {
+    expect(deriveClassAwards(DEFAULT_GAME_DATA_SNAPSHOT)).toEqual(CLASS_AWARD);
+    expect(CLASS_AWARD.get('rifle')).toBe(300);
+    expect(CLASS_AWARD.get('smg')).toBe(600);
+    expect(CLASS_AWARD.get('shotgun')).toBe(900);
+    expect(CLASS_AWARD.get('sniper')).toBe(300);
+    expect(CLASS_AWARD.get('zeus')).toBe(100);
+    expect(CLASS_AWARD.get('knife')).toBe(1500);
+    expect(CLASS_AWARD.get('c4')).toBe(0);
+    expect(killReward(DEFAULT_RULES, { weaponId: 'weapon_c4' })).toBe(0);
+    expect(killReward(DEFAULT_RULES, { weaponId: 'inferno' })).toBe(300);
+  });
+
+  it('maps toolkit item categories, buy teams, and grenade caps accurately', () => {
+    expect(weaponClassOf('awp')).toBe('sniper');
+    expect(weaponClassOf('m249')).toBe('mg');
+    expect(weaponClassOf('zeus')).toBe('zeus');
+    expect(isItemLegalForSide('ak47', 'T')).toBe(true);
+    expect(isItemLegalForSide('ak47', 'CT')).toBe(false);
+    expect(isItemLegalForSide('defuse_kit', 'CT')).toBe(true);
+    expect(isItemLegalForSide('defuse_kit', 'T')).toBe(false);
+    expect(MAX_GRENADE_CARRY).toBe(4);
+    expect(grenadeCarryCap('flash')).toBe(2);
+    expect(grenadeCarryCap('smoke')).toBe(1);
+    expect(grenadeCarryCap('ak47')).toBeUndefined();
+  });
+
+  it('hydrates policy-only rules files with objective constants from snapshot', () => {
+    const hydrated = loadRules({
+      ruleSetId: 'test-policy',
+      applicableModes: ['competitive'],
+      status: 'verified',
+      verifiedAt: '2026-11-29',
+      sources: DEFAULT_RULES.sources,
+      roundTypeThresholds: DEFAULT_RULES.roundTypeThresholds,
+    });
+    expect(hydrated.maxMoney).toBe(16000);
+    expect(hydrated.startMoney).toBe(800);
+    expect(hydrated.roundRewards.lossBonusByStreak).toEqual([1400, 1900, 2400, 2900, 3400]);
   });
 });
