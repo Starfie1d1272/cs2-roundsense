@@ -10,6 +10,7 @@ import {
   discoverCs2,
   inspectGsiConfig,
   installGsiConfig,
+  parseVdf,
   renderHudGsiCfg,
   restoreGsiConfig,
 } from './onboarding.js';
@@ -217,6 +218,106 @@ describe('CS2 Steam discovery', () => {
     ]);
     expect(inspection.conflictingGsiFiles).toEqual(['gamestate_integration_old_rs.cfg']);
   });
+
+  it('parses nested KeyValues with comments, quotes, escapes, and rejects malformed VDF', () => {
+    const parsed = parseVdf(
+      [
+        '// Steam library list',
+        '"libraryfolders"',
+        '{',
+        '  "0" // primary',
+        '  {',
+        '    "path" "C:\\\\Steam\\\\Main"',
+        '    "apps" { "730" "123" }',
+        '  }',
+        '}',
+      ].join('\n'),
+    );
+    expect(parsed).toEqual({
+      libraryfolders: {
+        '0': { path: 'C:\\Steam\\Main', apps: { '730': '123' } },
+      },
+    });
+    expect(parseVdf('"unclosed { "a" "b"')).toBeNull();
+    expect(parseVdf('"a" { "b" "c" ')).toBeNull();
+  });
+
+  it('supports legacy config/libraryfolders.vdf and skips corrupted VDF/ACF files', async () => {
+    const root = await makeTempDir();
+    const brokenSteam = join(root, 'BrokenSteam');
+    const legacySteam = join(root, 'LegacySteam');
+    const lib2 = join(root, 'D_Library');
+    const cs2Root = join(lib2, 'steamapps', 'common', 'Counter-Strike Global Offensive');
+    await mkdir(join(brokenSteam, 'steamapps'), { recursive: true });
+    await mkdir(join(legacySteam, 'config'), { recursive: true });
+    await mkdir(join(lib2, 'steamapps'), { recursive: true });
+    await createFakeCs2Install(cs2Root);
+
+    await writeFile(
+      join(brokenSteam, 'steamapps', 'libraryfolders.vdf'),
+      '"libraryfolders" { "0" { "path" "unterminated',
+      'utf8',
+    );
+    await writeFile(
+      join(legacySteam, 'config', 'libraryfolders.vdf'),
+      [
+        '"LibraryFolders"',
+        '{',
+        '  "TimeNextStatsReport" "1610000000"',
+        `  "1" "${lib2.replace(/\\/g, '\\\\')}"`,
+        '}',
+      ].join('\n'),
+      'utf8',
+    );
+    await writeFile(
+      join(lib2, 'steamapps', 'appmanifest_730.acf'),
+      '"AppState" { "appid" "730" "installdir" "Counter-Strike Global Offensive" }',
+      'utf8',
+    );
+
+    const found = await discoverCs2({
+      extraSteamRoots: [brokenSteam, legacySteam],
+      env: {},
+      registry: async () => undefined,
+    });
+    expect(found.status).toBe('FOUND');
+    if (found.status === 'FOUND') {
+      expect(found.install.source).toBe('STEAM_MANIFEST');
+      expect(found.install.installPath).toBe(cs2Root);
+    }
+    expect(found.warnings.some((w) => w.includes('malformed VDF'))).toBe(true);
+  });
+
+  it('returns NOT_FOUND when multiple indistinguishable CS2 installations exist', async () => {
+    const root = await makeTempDir();
+    const steamMain = join(root, 'Steam');
+    const libA = join(root, 'LibA');
+    const libB = join(root, 'LibB');
+    const cs2A = join(libA, 'steamapps', 'common', 'Counter-Strike Global Offensive');
+    const cs2B = join(libB, 'steamapps', 'common', 'Counter-Strike Global Offensive');
+    await mkdir(join(steamMain, 'steamapps'), { recursive: true });
+    await mkdir(join(libA, 'steamapps'), { recursive: true });
+    await mkdir(join(libB, 'steamapps'), { recursive: true });
+    await createFakeCs2Install(cs2A);
+    await createFakeCs2Install(cs2B);
+
+    await writeFile(
+      join(steamMain, 'steamapps', 'libraryfolders.vdf'),
+      `"libraryfolders" { "0" { "path" "${libA.replace(/\\/g, '\\\\')}" } "1" { "path" "${libB.replace(/\\/g, '\\\\')}" } }`,
+      'utf8',
+    );
+    const acf = '"AppState" { "appid" "730" "installdir" "Counter-Strike Global Offensive" }';
+    await writeFile(join(libA, 'steamapps', 'appmanifest_730.acf'), acf, 'utf8');
+    await writeFile(join(libB, 'steamapps', 'appmanifest_730.acf'), acf, 'utf8');
+
+    const res = await discoverCs2({
+      extraSteamRoots: [steamMain],
+      env: {},
+      registry: async () => undefined,
+    });
+    expect(res.status).toBe('NOT_FOUND');
+    expect(res.warnings.some((w) => w.includes('Multiple CS2'))).toBe(true);
+  });
 });
 
 describe('GSI config inspection, install, backup, and restore', () => {
@@ -318,5 +419,78 @@ describe('GSI config inspection, install, backup, and restore', () => {
     const restored = await restoreGsiConfig({ cfgDirectory, backupDir });
     expect(restored).toEqual({ status: 'RESTORED', path: cfgPath, mode: 'FROM_BACKUP' });
     expect(await readFile(cfgPath, 'utf8')).toBe('"Original" {}\n');
+  });
+
+  it('heals corrupted manifest while preserving corrupt copy, original backup, and pre-repair cfg', async () => {
+    const root = await makeTempDir();
+    const { cfgDirectory } = await createFakeCs2Install(join(root, 'CS2'));
+    const backupDir = join(root, 'backups');
+    const cfgPath = join(cfgDirectory, gsiCfgFileName());
+    await writeFile(cfgPath, '"OriginalThirdParty" {}\n', 'utf8');
+
+    await installGsiConfig({ cfgDirectory, token: 'tok-1', port: 3001, backupDir });
+    const manifestName = (await readdir(backupDir)).find((f) => f.endsWith('.json'))!;
+    const manifestFile = join(backupDir, manifestName);
+    await writeFile(manifestFile, '{corrupt-json', 'utf8');
+
+    // Corrupted manifest is untrusted for restore
+    expect(await canRestoreGsiConfig({ cfgDirectory, backupDir })).toBe(false);
+    expect(await restoreGsiConfig({ cfgDirectory, backupDir })).toEqual({
+      status: 'NO_ACTION',
+      path: cfgPath,
+      reason: 'NO_MANIFEST',
+    });
+
+    // Reinstalling/repairing heals manifest without overwriting .original.cfg
+    await installGsiConfig({ cfgDirectory, token: 'tok-2', port: 3001, backupDir });
+    const files = await readdir(backupDir);
+    expect(files.some((f) => f.includes('.corrupt-'))).toBe(true);
+    expect(files.filter((f) => f.endsWith('.original.cfg'))).toHaveLength(1);
+    expect(files.filter((f) => f.endsWith('.pre-repair.cfg'))).toHaveLength(1);
+
+    const restored = await restoreGsiConfig({ cfgDirectory, backupDir });
+    expect(restored).toEqual({ status: 'RESTORED', path: cfgPath, mode: 'FROM_BACKUP' });
+    expect(await readFile(cfgPath, 'utf8')).toBe('"OriginalThirdParty" {}\n');
+  });
+
+  it('rebuilds a corrupted manifest on a no-op reinstall while the cfg is already correct', async () => {
+    const root = await makeTempDir();
+    const { cfgDirectory } = await createFakeCs2Install(join(root, 'CS2'));
+    const backupDir = join(root, 'backups');
+    const cfgPath = join(cfgDirectory, gsiCfgFileName());
+    await writeFile(cfgPath, '"OriginalThirdParty" {}\n', 'utf8');
+
+    await installGsiConfig({ cfgDirectory, token: 'tok-1', port: 3001, backupDir });
+    const manifestName = (await readdir(backupDir)).find((f) => f.endsWith('.json'))!;
+    await writeFile(join(backupDir, manifestName), 'not-json', 'utf8');
+
+    const same = await installGsiConfig({ cfgDirectory, token: 'tok-1', port: 3001, backupDir });
+    expect(same.changed).toBe(false);
+    expect(await canRestoreGsiConfig({ cfgDirectory, backupDir })).toBe(true);
+    expect((await readdir(backupDir)).some((f) => f.includes('.corrupt-'))).toBe(true);
+
+    const restored = await restoreGsiConfig({ cfgDirectory, backupDir });
+    expect(restored).toEqual({ status: 'RESTORED', path: cfgPath, mode: 'FROM_BACKUP' });
+    expect(await readFile(cfgPath, 'utf8')).toBe('"OriginalThirdParty" {}\n');
+  });
+
+  it('does not promote current cfg to original backup when manifest is corrupt and no original exists', async () => {
+    const root = await makeTempDir();
+    const { cfgDirectory } = await createFakeCs2Install(join(root, 'CS2'));
+    const backupDir = join(root, 'backups');
+    const cfgPath = join(cfgDirectory, gsiCfgFileName());
+
+    await installGsiConfig({ cfgDirectory, token: 'tok-1', port: 3001, backupDir });
+    const manifestName = (await readdir(backupDir)).find((f) => f.endsWith('.json'))!;
+    await writeFile(join(backupDir, manifestName), '{corrupt', 'utf8');
+
+    await installGsiConfig({ cfgDirectory, token: 'tok-2', port: 3001, backupDir });
+    const files = await readdir(backupDir);
+    expect(files.some((f) => f.includes('.corrupt-'))).toBe(true);
+    expect(files.some((f) => f.endsWith('.original.cfg'))).toBe(false);
+    expect(files.some((f) => f.endsWith('.pre-repair.cfg'))).toBe(true);
+
+    const restored = await restoreGsiConfig({ cfgDirectory, backupDir });
+    expect(restored).toEqual({ status: 'RESTORED', path: cfgPath, mode: 'REMOVED' });
   });
 });

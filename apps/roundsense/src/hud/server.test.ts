@@ -223,6 +223,53 @@ describe('HUD real HTTP pipeline', () => {
     }
   });
 
+  it('auto-rediscovers and refreshes a stale saved CS2 path instead of failing', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'roundsense-hud-stale-'));
+    try {
+      const steam = join(root, 'Steam');
+      const cs2Root = join(steam, 'steamapps', 'common', 'Counter-Strike Global Offensive');
+      await mkdir(join(cs2Root, CS2_CFG_RELATIVE), { recursive: true });
+      await mkdir(join(cs2Root, 'game', 'bin', 'win64'), { recursive: true });
+      await writeFile(join(cs2Root, CS2_EXECUTABLE_RELATIVE), 'stub', 'utf8');
+
+      const saved: string[] = [];
+      const s = await startHudService({
+        token: 'tok-stale',
+        gsiPort: 0,
+        webPort: 0,
+        onboarding: {
+          backupDir: join(root, 'backups'),
+          preferredInstallPath: join(root, 'MovedAway'),
+          savePreferredInstallPath: async (installPath) => {
+            saved.push(installPath);
+          },
+          discoverOptions: { env: {}, registry: async () => undefined, extraSteamRoots: [steam] },
+        },
+      });
+      services.push(s);
+      const base = `http://127.0.0.1:${s.webPort}`;
+      const readStatus = async () =>
+        (await fetch(base + '/gsi/status').then((res) => res.json())) as {
+          discoveryStatus: string;
+          installPath: string | null;
+          installSource: string | null;
+        };
+
+      const status = await readStatus();
+      expect(status.discoveryStatus).toBe('FOUND');
+      expect(status.installPath).toBe(cs2Root);
+      expect(status.installSource).toBe('STEAM_FALLBACK');
+      expect(saved).toEqual([cs2Root]);
+
+      // Now that the refreshed path is valid it is preferred and must not be saved again.
+      const again = await readStatus();
+      expect(again.installSource).toBe('PREFERRED');
+      expect(saved).toEqual([cs2Root]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('serves CS2 SVG icons safely and rejects path traversal', async () => {
     const s = await startHudService({ token: 'tok-assets', gsiPort: 0, webPort: 0 });
     services.push(s);

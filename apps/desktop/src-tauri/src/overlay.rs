@@ -103,6 +103,42 @@ pub fn preview_overlay_geometry(
     }))
 }
 
+fn is_candidate_window(visible: bool, iconic: bool, has_owner: bool, is_tool_window: bool) -> bool {
+    visible && !iconic && !has_owner && !is_tool_window
+}
+
+fn apply_geometry_if_needed<E, F>(
+    last_geometry: &mut Option<(i32, i32, i32, i32)>,
+    geometry: (i32, i32, i32, i32),
+    mut apply: F,
+) -> bool
+where
+    F: FnMut(i32, i32, u32, u32) -> Result<(), E>,
+{
+    if *last_geometry == Some(geometry) {
+        return true;
+    }
+    let (x, y, width, height) = geometry;
+    if width <= 0 || height <= 0 {
+        return false;
+    }
+    if apply(x, y, width as u32, height as u32).is_ok() {
+        *last_geometry = Some(geometry);
+        true
+    } else {
+        false
+    }
+}
+
+fn sync_visibility<F>(shown: &mut bool, target_visible: bool, mut apply: F)
+where
+    F: FnMut(bool) -> bool,
+{
+    if *shown != target_visible && apply(target_visible) {
+        *shown = target_visible;
+    }
+}
+
 /// Queries window identity, client geometry, and window DPI only; never reads game memory.
 #[cfg(windows)]
 fn cs2_window_viewport(hwnd: windows_sys::Win32::Foundation::HWND) -> Option<(Rect, f64)> {
@@ -113,11 +149,19 @@ fn cs2_window_viewport(hwnd: windows_sys::Win32::Foundation::HWND) -> Option<(Re
     };
     use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetClientRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+        GetClientRect, GetWindow, GetWindowLongW, GetWindowThreadProcessId, IsIconic,
+        IsWindowVisible, GWL_EXSTYLE, GW_OWNER, WS_EX_TOOLWINDOW,
     };
 
     unsafe {
-        if hwnd.is_null() || IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
+        if hwnd.is_null()
+            || !is_candidate_window(
+                IsWindowVisible(hwnd) != 0,
+                IsIconic(hwnd) != 0,
+                !GetWindow(hwnd, GW_OWNER).is_null(),
+                (GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW) != 0,
+            )
+        {
             return None;
         }
         let mut pid = 0u32;
@@ -215,8 +259,42 @@ fn find_cs2_window() -> Option<(Rect, f64)> {
     None
 }
 
+#[cfg(windows)]
+fn set_overlay_visible(window: &WebviewWindow, visible: bool) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SetWindowPos, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+        SWP_SHOWWINDOW,
+    };
+
+    let Ok(hwnd) = window.hwnd() else {
+        return false;
+    };
+    let visibility = if visible {
+        SWP_SHOWWINDOW
+    } else {
+        SWP_HIDEWINDOW
+    };
+    let flags = SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | visibility;
+    unsafe { SetWindowPos(hwnd.0 as _, std::ptr::null_mut(), 0, 0, 0, 0, flags) != 0 }
+}
+
+#[cfg(not(windows))]
+fn set_overlay_visible(window: &WebviewWindow, visible: bool) -> bool {
+    if visible {
+        window.show().is_ok()
+    } else {
+        window.hide().is_ok()
+    }
+}
+
 pub fn spawn_tracker(handle: AppHandle) {
     std::thread::spawn(move || {
+        #[cfg(windows)]
+        unsafe {
+            windows_sys::Win32::UI::HiDpi::SetThreadDpiAwarenessContext(
+                windows_sys::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+            );
+        }
         let mut shown = false;
         let mut last_geometry = None;
         loop {
@@ -234,10 +312,7 @@ pub fn spawn_tracker(handle: AppHandle) {
             });
             // Skip Win32 foreground/process queries completely when HUD is hidden.
             let Some(request) = visible_request else {
-                if shown {
-                    let _ = window.hide();
-                    shown = false;
-                }
+                sync_visibility(&mut shown, false, |v| set_overlay_visible(&window, v));
                 continue;
             };
             if let Some((game, dpi)) = foreground_cs2() {
@@ -245,19 +320,108 @@ pub fn spawn_tracker(handle: AppHandle) {
                     lease.viewport = Some((game, dpi));
                 }
                 let geometry = overlay_geometry(game, dpi, &request);
-                if last_geometry != Some(geometry) {
-                    let (x, y, width, height) = geometry;
-                    let _ = window.set_position(PhysicalPosition::new(x, y));
-                    let _ = window.set_size(PhysicalSize::new(width as u32, height as u32));
-                    last_geometry = Some(geometry);
-                }
-                if !shown {
-                    shown = window.show().is_ok();
-                }
-            } else if shown {
-                let _ = window.hide();
-                shown = false;
+                apply_geometry_if_needed(&mut last_geometry, geometry, |x, y, w, h| {
+                    window.set_position(PhysicalPosition::new(x, y))?;
+                    window.set_size(PhysicalSize::new(w, h))
+                });
+                sync_visibility(&mut shown, true, |v| set_overlay_visible(&window, v));
+            } else {
+                sync_visibility(&mut shown, false, |v| set_overlay_visible(&window, v));
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retries_geometry_until_position_and_size_both_succeed() {
+        let mut last = None;
+        let target = (100, 200, 320, 180);
+        let mut attempts = 0;
+
+        let ok1 = apply_geometry_if_needed(&mut last, target, |_, _, _, _| {
+            attempts += 1;
+            Err("set_position failed")
+        });
+        assert!(!ok1);
+        assert_eq!(last, None);
+
+        let ok2 = apply_geometry_if_needed(&mut last, target, |_, _, _, _| {
+            attempts += 1;
+            Ok::<(), &str>(())
+        });
+        assert!(ok2);
+        assert_eq!(last, Some(target));
+
+        let ok3 = apply_geometry_if_needed(&mut last, target, |_, _, _, _| {
+            attempts += 1;
+            Ok::<(), &str>(())
+        });
+        assert!(ok3);
+        assert_eq!(attempts, 2);
+    }
+
+    #[test]
+    fn updates_visibility_only_when_native_toggle_succeeds() {
+        let mut shown = false;
+        let mut calls = 0;
+
+        // Already hidden: the tracker must not issue a redundant native hide.
+        sync_visibility(&mut shown, false, |_| {
+            calls += 1;
+            true
+        });
+        assert_eq!(calls, 0);
+
+        sync_visibility(&mut shown, true, |_| {
+            calls += 1;
+            false
+        });
+        assert!(!shown);
+
+        sync_visibility(&mut shown, true, |_| {
+            calls += 1;
+            true
+        });
+        assert!(shown);
+
+        sync_visibility(&mut shown, false, |_| false);
+        assert!(shown);
+
+        sync_visibility(&mut shown, false, |_| true);
+        assert!(!shown);
+        assert_eq!(calls, 2);
+    }
+
+    #[test]
+    fn filters_owned_and_tool_windows() {
+        assert!(is_candidate_window(true, false, false, false));
+        assert!(!is_candidate_window(false, false, false, false));
+        assert!(!is_candidate_window(true, true, false, false));
+        assert!(!is_candidate_window(true, false, true, false));
+        assert!(!is_candidate_window(true, false, false, true));
+    }
+
+    #[test]
+    fn scales_overlay_geometry_once_with_dpi() {
+        let game = Rect {
+            x: 0,
+            y: 0,
+            width: 2560,
+            height: 1440,
+        };
+        let req = OverlayRequest {
+            visible: true,
+            width: 240.0,
+            height: 120.0,
+            scale: 1.25,
+            position: "below-radar".to_string(),
+        };
+        let (_, _, w, h) = overlay_geometry(game, 1.5, &req);
+        assert_eq!(w, 450);
+        assert_eq!(h, 225);
+    }
 }

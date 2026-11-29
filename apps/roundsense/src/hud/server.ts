@@ -220,6 +220,14 @@ export async function startHudService(options: HudServiceOptions) {
         warnings: discovery.warnings,
       };
     }
+    if (
+      overrideInstallPath === undefined &&
+      preferredInstallPath !== undefined &&
+      discovery.install.source !== 'PREFERRED'
+    ) {
+      preferredInstallPath = discovery.install.installPath;
+      await options.onboarding?.savePreferredInstallPath?.(discovery.install.installPath);
+    }
     const cfgDirectory = discovery.install.cfgDirectory;
     const backupDir = options.onboarding?.backupDir;
     const inspection = await inspectGsiConfig({
