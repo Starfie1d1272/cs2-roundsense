@@ -531,17 +531,75 @@ describe('Policy V3 deterministic core', () => {
     );
   });
 
-  it('keeps unverified WIN loss-index transition UNKNOWN and WIN money bounded', () => {
-    const current = state({
+  it('keeps WIN loss-index transition UNKNOWN when history is missing (COLD_START/PARTIAL) for c >= 2', () => {
+    // Missing previous-round win/loss history prevents resolving prevLost for c >= 2
+    const coldStart = state({
       round: { ...state().round, number: observed(5), context: observed('NORMAL') },
     });
-    current.player.lossIndex = observed(3);
-    const scenario = recommendPolicyV3(current).options[0]?.trajectory.find(
+    coldStart.player.lossIndex = observed(3);
+    const scenario = recommendPolicyV3(coldStart).options[0]?.trajectory.find(
       (item) => item.id === 'WIN',
     );
     expect(scenario?.nextLossIndex.status).toBe('UNKNOWN');
     expect(scenario?.nextMoney.min).toBeLessThan(scenario?.nextMoney.max ?? 0);
     expect(scenario?.followingRound.money.status).toBe('UNKNOWN');
+
+    const partial = state({
+      round: { ...state().round, number: observed(5), context: observed('NORMAL') },
+      history: {
+        integrity: 'PARTIAL',
+        previousRounds: [{ roundNumber: 4, winner: observed('CT'), planted: observed(false) }],
+      },
+    });
+    partial.player.lossIndex = observed(4);
+    const partialWin = recommendPolicyV3(partial).options[0]?.trajectory.find(
+      (item) => item.id === 'WIN',
+    );
+    expect(partialWin?.nextLossIndex.status).toBe('UNKNOWN');
+    expect(partialWin?.followingRound.money.status).toBe('UNKNOWN');
+  });
+
+  it('tracks WIN loss-index transition and t+2 cash accurately under COMPLETE history for c = 2/3/4/5+', () => {
+    const cases = [
+      { lossIndex: 2, prevWinner: 'CT' as const, expectedWinIndex: 0, expectedT2LossReward: 1400 },
+      { lossIndex: 3, prevWinner: 'CT' as const, expectedWinIndex: 1, expectedT2LossReward: 1900 },
+      { lossIndex: 4, prevWinner: 'CT' as const, expectedWinIndex: 2, expectedT2LossReward: 2400 },
+      { lossIndex: 5, prevWinner: 'CT' as const, expectedWinIndex: 3, expectedT2LossReward: 2900 },
+      { lossIndex: 6, prevWinner: 'CT' as const, expectedWinIndex: 3, expectedT2LossReward: 2900 },
+      // prevLost === false (team T won round 4) -> c - 1
+      { lossIndex: 3, prevWinner: 'T' as const, expectedWinIndex: 2, expectedT2LossReward: 2400 },
+      { lossIndex: 2, prevWinner: 'T' as const, expectedWinIndex: 1, expectedT2LossReward: 1900 },
+    ];
+    for (const c of cases) {
+      const current = state({
+        round: {
+          ...state().round,
+          number: observed(5),
+          side: observed('T'),
+          context: observed('NORMAL'),
+        },
+        history: {
+          integrity: 'COMPLETE',
+          previousRounds: [
+            { roundNumber: 4, winner: observed(c.prevWinner), planted: observed(false) },
+          ],
+        },
+      });
+      current.player.money = observed(1400);
+      current.player.lossIndex = observed(c.lossIndex);
+      const preserveOpt = recommendPolicyV3(current).options.find((opt) => opt.mode === 'PRESERVE');
+      const win = preserveOpt?.trajectory.find((item) => item.id === 'WIN');
+      expect(win?.nextLossIndex).toMatchObject({ status: 'TRACKED', value: c.expectedWinIndex });
+      expect(win?.followingRound.money.status).toBe('TRACKED');
+      expect(win?.followingRound.money.value).toEqual({
+        min: (win?.nextMoney.min ?? 0) + c.expectedT2LossReward,
+        max: (win?.nextMoney.max ?? 0) + c.expectedT2LossReward,
+      });
+      expect(win?.followingRound.lossIndex).toMatchObject({
+        status: 'TRACKED',
+        value: c.expectedWinIndex + 1,
+      });
+    }
   });
 
   it('propagates a known WIN t+1 money range into t+2', () => {

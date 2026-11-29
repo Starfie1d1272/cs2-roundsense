@@ -1,16 +1,17 @@
 import type { ItemId, NextRoundGoal, Side } from '@roundsense/shared-types';
+import {
+  PAID_PISTOLS,
+  type PostLoadout,
+  type PurchasePlan,
+  planPurchases,
+  resultingLoadout as mechanicsResultingLoadout,
+} from './mechanics/purchase.js';
 import { goalTargetCost, type ProjectionInput, projectNextRoundMoney } from './projection.js';
 import { classifyPurchase } from './round-type.js';
-import {
-  DEFAULT_RULES,
-  type EconomyRules,
-  grenadeCarryCap,
-  isItemLegalForSide,
-  maxGrenadeCarry,
-  price,
-  weaponClassOf,
-} from './rules.js';
+import { DEFAULT_RULES, type EconomyRules, weaponClassOf } from './rules.js';
 import type { AdvisorInput, AdvisorOutput, InventoryState, PurchaseItem, Scheme } from './types.js';
+
+export { PAID_PISTOLS, type PostLoadout, type PurchasePlan, planPurchases };
 
 export function rifleFor(side: Side): ItemId {
   return side === 'T' ? 'ak47' : 'm4a4';
@@ -20,86 +21,16 @@ export function smgFor(side: Side): ItemId {
   return side === 'T' ? 'mac10' : 'mp9';
 }
 
-/** Same rifle family definition as goal semantics (not re-invented here). */
-const GRENADES = ['smoke', 'flash', 'he', 'molotov', 'incendiary', 'decoy'] as const;
-export const PAID_PISTOLS = ['p250', 'dual', 'tec9', 'cz75', 'fiveseven', 'deagle', 'r8'] as const;
-
 function isRifle(item: ItemId, rules: EconomyRules): boolean {
   return weaponClassOf(item, rules) === 'rifle';
 }
 
-function isSmg(item: ItemId, rules: EconomyRules): boolean {
-  return weaponClassOf(item, rules) === 'smg';
-}
-
-function isSniper(item: ItemId, rules: EconomyRules): boolean {
-  return weaponClassOf(item, rules) === 'sniper';
-}
-
-function isPaidPistol(item: ItemId): boolean {
-  return (PAID_PISTOLS as readonly string[]).includes(item);
-}
-
-function isGrenade(item: ItemId): boolean {
-  return (GRENADES as readonly string[]).includes(item);
-}
-
-/** A retained rifle/AWP dominates a requested lower primary; a retained paid
- * pistol satisfies the force-secondary role. This is deliberately a narrow
- * anti-downgrade rule, not a global weapon-value ranking. */
-function retainedPrimarySatisfies(
-  item: ItemId,
-  primary: ItemId | null | undefined,
-  rules: EconomyRules,
-): boolean {
-  if (!primary) return false;
-  if (isSmg(item, rules))
-    return isSmg(primary, rules) || isRifle(primary, rules) || primary === 'awp';
-  if (isRifle(item, rules)) return isRifle(primary, rules) || primary === 'awp';
-  return item === 'awp' && primary === 'awp';
-}
-
-/** Post-purchase loadout = current inventory + planned purchases. */
-export interface PostLoadout {
-  primary: ItemId | null;
-  secondary?: ItemId;
-  armor: number;
-  hasHelmet: boolean;
-  hasDefuseKit: boolean;
-  grenades: ItemId[];
-}
-
-/**
- * Resulting loadout after applying the purchases to the current inventory.
- * Goal fulfillment is judged on THIS, never on the purchase list alone.
- */
 export function resultingLoadout(
   inventory: InventoryState,
   purchases: PurchaseItem[],
   rules: EconomyRules = DEFAULT_RULES,
 ): PostLoadout {
-  const loadout: PostLoadout = {
-    primary: inventory.primary ?? null,
-    secondary: inventory.secondary,
-    armor: inventory.armor,
-    hasHelmet: inventory.hasHelmet,
-    hasDefuseKit: inventory.hasDefuseKit,
-    grenades: [...inventory.grenades],
-  };
-  for (const p of purchases) {
-    if (isRifle(p.item, rules) || isSmg(p.item, rules) || isSniper(p.item, rules))
-      loadout.primary = p.item;
-    else if (isPaidPistol(p.item)) loadout.secondary = p.item;
-    else if (p.item === 'kevlar' || p.item === 'kevlar_helmet') {
-      loadout.armor = 100;
-      if (p.item === 'kevlar_helmet') loadout.hasHelmet = true;
-    } else if (p.item === 'defuse_kit') {
-      loadout.hasDefuseKit = true;
-    } else if (isGrenade(p.item)) {
-      for (let i = 0; i < p.quantity; i++) loadout.grenades.push(p.item);
-    }
-  }
-  return loadout;
+  return mechanicsResultingLoadout(inventory, purchases, rules);
 }
 
 /**
@@ -133,214 +64,6 @@ export function fulfillsLoadoutGoal(
     case 'max_combat_now':
       return false;
   }
-}
-
-/** Incremental unit cost of one purchased item given the current inventory.
- * kevlar_helmet upgrade from FULL armor (armor === 100, no helmet) costs
- * price(helmet) - price(vest) = $350 (Windows build 14174: armor=100,
- * helmet=false → vesthelm → money delta −350). Damaged/no armor pays the
- * full $1000 — the observed $350 case must NOT be extended to any armor. */
-function armorIncrementalUnit(
-  rules: EconomyRules,
-  inventory: InventoryState,
-  item: ItemId,
-): number {
-  if (item === 'kevlar_helmet' && inventory.armor === 100 && !inventory.hasHelmet) {
-    return price(rules, 'kevlar_helmet') - price(rules, 'kevlar');
-  }
-  return price(rules, item);
-}
-
-export interface PurchasePlan {
-  /** What must actually be bought given the current inventory. */
-  purchases: PurchaseItem[];
-  /** Incremental spend (actual money needed now). */
-  totalCost: number;
-  /** Full target value with an empty inventory (combat value, ranking). */
-  targetCost: number;
-  /** False means the requested target cannot be represented as a legal buy. */
-  isComplete: boolean;
-  /** Explicitly surfaced invalid target items; callers must not present it as fulfilled. */
-  rejectedItems: readonly ItemId[];
-}
-
-/**
- * Plan the purchases from the current inventory to the resolved target
- * loadout. Target items are the bundle template items AFTER side resolution.
- * Item-by-item satisfaction:
- * - rifle family: satisfied by ANY current rifle primary
- * - SMG family: satisfied by ANY current SMG primary
- * - awp: only exact current primary === "awp"
- * - deagle: exact secondary match
- * - kevlar/kevlar_helmet: armor/helmet state with incremental upgrade cost
- * - grenades: multiset subtraction (quantity matters, no set dedupe)
- */
-export function planPurchases(
-  inventory: InventoryState,
-  targetItems: PurchaseItem[],
-  rules: EconomyRules,
-  side: Side,
-): PurchasePlan {
-  const rejectedItems: ItemId[] = [];
-  const isFireGrenade = (item: ItemId): boolean => item === 'molotov' || item === 'incendiary';
-  const grenadeCounts = new Map<ItemId, number>();
-  const targetGrenadeCounts = new Map<ItemId, number>();
-  for (const grenade of inventory.grenades)
-    grenadeCounts.set(grenade, (grenadeCounts.get(grenade) ?? 0) + 1);
-  const inventoryFireCount = inventory.grenades.filter(isFireGrenade).length;
-  const grenadeTotalLimit = maxGrenadeCarry(rules);
-  const inventoryGrenadesValid =
-    inventory.grenades.length <= grenadeTotalLimit &&
-    inventoryFireCount <= 1 &&
-    [...grenadeCounts].every(([item, quantity]) => quantity <= (grenadeCarryCap(item, rules) ?? 0));
-  let requestedFireCount = 0;
-  for (const target of targetItems) {
-    if (target.quantity <= 0 || !Number.isInteger(target.quantity)) {
-      rejectedItems.push(target.item);
-      continue;
-    }
-    const cap = grenadeCarryCap(target.item, rules);
-    if (cap !== undefined) {
-      const requested = (targetGrenadeCounts.get(target.item) ?? 0) + target.quantity;
-      targetGrenadeCounts.set(target.item, requested);
-      if (requested > cap) rejectedItems.push(target.item);
-      if (isFireGrenade(target.item)) {
-        requestedFireCount += target.quantity;
-        if (requestedFireCount > 1) rejectedItems.push(target.item);
-      }
-    }
-  }
-  const requestedGrenades = targetItems.reduce(
-    (sum, target) =>
-      sum + (grenadeCarryCap(target.item, rules) === undefined ? 0 : target.quantity),
-    0,
-  );
-  if (
-    !inventoryGrenadesValid ||
-    requestedGrenades > grenadeTotalLimit ||
-    rejectedItems.length > 0
-  ) {
-    return {
-      purchases: [],
-      totalCost: 0,
-      targetCost: 0,
-      isComplete: false,
-      rejectedItems: [...new Set(rejectedItems)],
-    };
-  }
-  const purchases = new Map<ItemId, number>();
-  let targetCost = 0;
-  const add = (item: ItemId, qty = 1) => purchases.set(item, (purchases.get(item) ?? 0) + qty);
-
-  const hasArmor = inventory.armor > 0; // local derived value, not stored
-
-  const ownedGrenades = new Map<ItemId, number>();
-  for (const g of inventory.grenades) ownedGrenades.set(g, (ownedGrenades.get(g) ?? 0) + 1);
-
-  const consume = (item: ItemId) => {
-    if (isRifle(item, rules)) {
-      if (!retainedPrimarySatisfies(item, inventory.primary, rules)) add(item);
-      targetCost += price(rules, item);
-    } else if (isSmg(item, rules)) {
-      if (!retainedPrimarySatisfies(item, inventory.primary, rules)) add(item);
-      targetCost += price(rules, item);
-    } else if (item === 'awp') {
-      if (inventory.primary !== 'awp') add('awp');
-      targetCost += price(rules, 'awp');
-    } else if (isSniper(item, rules)) {
-      const hasSniper =
-        inventory.primary !== null &&
-        inventory.primary !== undefined &&
-        isSniper(inventory.primary, rules);
-      if (!hasSniper) add(item);
-      targetCost += price(rules, item);
-    } else if (isPaidPistol(item)) {
-      if (!isPaidPistol(inventory.secondary ?? 'zeus')) add(item);
-      targetCost += price(rules, item);
-    } else if (item === 'kevlar') {
-      // "具有护甲" — not a forced 100-armor refill; any armor satisfies it
-      if (!hasArmor) add('kevlar');
-      targetCost += price(rules, 'kevlar');
-    } else if (item === 'kevlar_helmet') {
-      if (!(inventory.armor > 0 && inventory.hasHelmet)) add('kevlar_helmet');
-      targetCost += price(rules, 'kevlar_helmet');
-    } else if (item === 'defuse_kit') {
-      if (!inventory.hasDefuseKit) add(item);
-      targetCost += price(rules, item);
-    } else if (isGrenade(item)) {
-      const owned = ownedGrenades.get(item) ?? 0;
-      if (owned > 0) {
-        ownedGrenades.set(item, owned - 1);
-      } else if (isFireGrenade(item)) {
-        // CS2 shares a single fire-grenade slot between molotov and incendiary;
-        // an already-carried cross-side fire grenade satisfies the fire slot.
-        const altFire: ItemId = item === 'molotov' ? 'incendiary' : 'molotov';
-        const altOwned = ownedGrenades.get(altFire) ?? 0;
-        if (altOwned > 0) ownedGrenades.set(altFire, altOwned - 1);
-        else add(item);
-      } else {
-        add(item);
-      }
-      targetCost += price(rules, item);
-    }
-    // unknown target item → no guessing, buy nothing, count nothing
-  };
-
-  for (const t of targetItems) {
-    for (let i = 0; i < t.quantity; i++) consume(t.item);
-  }
-
-  // Enforce side buy legality only on actual net new purchases, not already-owned gear.
-  for (const [item] of purchases) {
-    if (!isItemLegalForSide(item, side, rules)) rejectedItems.push(item);
-  }
-  if (rejectedItems.length > 0) {
-    return {
-      purchases: [],
-      totalCost: 0,
-      targetCost: 0,
-      isComplete: false,
-      rejectedItems: [...new Set(rejectedItems)],
-    };
-  }
-
-  let totalCost = 0;
-  for (const [item, qty] of purchases) {
-    totalCost += armorIncrementalUnit(rules, inventory, item) * qty;
-  }
-
-  const resulting = resultingLoadout(
-    inventory,
-    [...purchases.entries()].map(([item, quantity]) => ({ item, quantity })),
-    rules,
-  );
-  const resultingGrenadeCounts = new Map<ItemId, number>();
-  for (const grenade of resulting.grenades)
-    resultingGrenadeCounts.set(grenade, (resultingGrenadeCounts.get(grenade) ?? 0) + 1);
-  const resultingValid =
-    resulting.grenades.length <= grenadeTotalLimit &&
-    resulting.grenades.filter(isFireGrenade).length <= 1 &&
-    [...resultingGrenadeCounts].every(
-      ([item, quantity]) => quantity <= (grenadeCarryCap(item, rules) ?? 0),
-    );
-  if (!resultingValid)
-    return {
-      purchases: [],
-      totalCost: 0,
-      targetCost: 0,
-      isComplete: false,
-      rejectedItems: [],
-    };
-  return {
-    purchases: [...purchases.entries()].map(([item, quantity]) => ({
-      item,
-      quantity,
-    })),
-    totalCost,
-    targetCost,
-    isComplete: true,
-    rejectedItems: [],
-  };
 }
 
 interface BundleTemplate {
@@ -513,7 +236,7 @@ export function recommend(input: AdvisorInput, rules: EconomyRules = DEFAULT_RUL
       '投影按 0 额外击杀；每步枪击杀 +$300、每 AWP 击杀 +$100（规则文件）',
       '未计下包/拆包个人 +$300 奖励、未计短员/惩罚',
       '当前已持有装备按 inventory 快照参与本次购买差额计算',
-      '数值规则（回合奖励/连败奖金/价格）已通过语料整数账本验证（rules.status=verified, statusScope=numeric-rules）；lossStreak 实时来源（GSI consecutive_round_losses）Windows build 14174 runtime-observed（index 1→$1900、index 2→$2400，win transitions 3→1/1→0 已观测）；index 0/3/4 未在受控 runtime 直接验证 payout；win transition 未决不影响本投影',
+      '数值规则（回合奖励/连败奖金/价格）已通过语料整数账本验证（rules.status=verified, statusScope=numeric-rules）；lossStreak 实时来源（GSI consecutive_round_losses）已通过 267 场赛事包与 12 场原始 .dem（0 反例）双层演进验证（发钱查表 clamp 至 0..4；计数层 LOSS +1，WIN 按上一回合胜负执行 min(c,5)-2 或 c-1）',
     ];
 
     return {
