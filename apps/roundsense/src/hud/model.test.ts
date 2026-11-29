@@ -471,9 +471,23 @@ describe('live HUD semantics', () => {
   });
 
   it('threads injected custom EconomyRules consistently across engine, policy-v3, and HudRuntime', () => {
-    const customRules: EconomyRules = structuredClone(DEFAULT_RULES);
     // Raise AWP price from 4750 -> 5000 in the injected snapshot (AWP + kevlar = 5650)
-    customRules.snapshot.items.items.weapon_awp!.price = 5000;
+    const customRules: EconomyRules = {
+      ...DEFAULT_RULES,
+      snapshot: {
+        ...DEFAULT_RULES.snapshot,
+        items: {
+          ...DEFAULT_RULES.snapshot.items,
+          items: {
+            ...DEFAULT_RULES.snapshot.items.items,
+            weapon_awp: {
+              ...DEFAULT_RULES.snapshot.items.items.weapon_awp!,
+              price: 5000,
+            },
+          },
+        },
+      },
+    };
 
     // lossIndex=1 => +$1900; money=3500 => lossNextMoney = $5400
     // Under DEFAULT_RULES (5400), awpNextReady=true; under customRules (5650), awpNextReady=false
