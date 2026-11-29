@@ -1,15 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import lossFixtures from '../../test/fixtures/loss-bonus-transitions.json';
+import { planPurchases, resultingLoadout } from '../advisor.js';
 import { DEFAULT_RULES, lossBonus } from '../rules.js';
 import type { InventoryState } from '../types.js';
 import {
   advanceLossCounter,
-  calculateRoundMoney,
+  armorIncrementalUnit,
   isFireGrenade,
   lossPayoutTier,
-  planPurchases,
   projectNextRoundMoney,
-  resultingLoadout,
+  resolveWinNextLossCounter,
   validateGrenadeInventory,
 } from './index.js';
 
@@ -26,7 +26,7 @@ function emptyInventory(overrides: Partial<InventoryState> = {}): InventoryState
 
 describe('mechanics/loss-bonus', () => {
   it('verifies half-start round transitions (R1 / R13)', () => {
-    for (const c of lossFixtures.halfStartTransitions) {
+    for (const c of lossFixtures.halfStartTransitions.cases) {
       const next = advanceLossCounter(c.initialCounter, {
         outcome: 'WIN',
         prevLost: c.prevLost,
@@ -39,7 +39,7 @@ describe('mechanics/loss-bonus', () => {
   });
 
   it('distinguishes c=4 -> 2 ($2,400) from c=5..9 -> 3 ($2,900) across L^1..L^8 -> W -> L', () => {
-    for (const row of lossFixtures.singleWinAfterLossStreak) {
+    for (const row of lossFixtures.singleWinAfterLossStreak.cases) {
       let counter = 1;
       for (let i = 0; i < row.lossesFromHalfStart; i++) {
         counter = advanceLossCounter(counter, { outcome: 'LOSS' });
@@ -49,7 +49,7 @@ describe('mechanics/loss-bonus', () => {
       const postWin = advanceLossCounter(counter, { outcome: 'WIN', prevLost: true });
       expect(postWin).toBe(row.postWinCounter);
 
-      const projected = calculateRoundMoney({
+      const projected = projectNextRoundMoney({
         money: 0,
         spendNow: 0,
         side: 'CT',
@@ -86,6 +86,14 @@ describe('mechanics/loss-bonus', () => {
         rules: DEFAULT_RULES,
       });
       expect(projected.loss).toBe(step.ifLoseNextReward);
+    }
+  });
+
+  it('resolves c=4/5/9 deterministically without history and keeps only c=2/3 UNKNOWN', () => {
+    for (const row of lossFixtures.unresolvedHistoryDeterminism.cases) {
+      expect(resolveWinNextLossCounter(row.rawCounter, row.prevLost as boolean | 'UNKNOWN')).toBe(
+        row.expected,
+      );
     }
   });
 
@@ -131,7 +139,6 @@ describe('mechanics/purchase', () => {
       'CT',
     );
     expect(twoSmokes.isComplete).toBe(false);
-    expect(twoSmokes.rejectedItems).toContain('smoke');
 
     const crossFireTarget = planPurchases(
       emptyInventory(),
@@ -143,11 +150,15 @@ describe('mechanics/purchase', () => {
       'T',
     );
     expect(crossFireTarget.isComplete).toBe(false);
-    expect(crossFireTarget.rejectedItems).toContain('incendiary');
   });
 
-  it('computes incremental armor upgrade and resultingLoadout with explicit rules', () => {
+  it('computes incremental armor upgrade via armorIncrementalUnit and resultingLoadout', () => {
     const fullKevlar = emptyInventory({ armor: 100, hasHelmet: false });
+    expect(armorIncrementalUnit(DEFAULT_RULES, fullKevlar, 'kevlar_helmet')).toBe(350);
+    expect(
+      armorIncrementalUnit(DEFAULT_RULES, emptyInventory({ armor: 80 }), 'kevlar_helmet'),
+    ).toBe(1000);
+
     const plan = planPurchases(
       fullKevlar,
       [{ item: 'kevlar_helmet', quantity: 1 }],

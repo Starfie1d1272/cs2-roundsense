@@ -12,6 +12,7 @@
  * - OT start money is never inferred; live money comes straight from GSI.
  */
 import {
+  type EconomyRules,
   recommendPolicyV3,
   type PolicyV3Output,
   type UserPreference,
@@ -26,6 +27,7 @@ export interface EngineOptions {
   preference?: UserPreference;
   tracker?: PolicyStateTracker;
   seq?: number;
+  rules?: EconomyRules;
 }
 
 export interface AdviceTick {
@@ -53,7 +55,7 @@ export function tick(payload: GsiPayload, opts: EngineOptions): AdviceTick | nul
   if (state?.money === undefined) return null;
   // map.round must be present — no silent round-1 guess.
   if (map?.round === undefined) return null;
-  const policy = recommendPolicyV3(policyState);
+  const policy = recommendPolicyV3(policyState, opts.rules);
   return {
     side: player.team,
     roundNumber: policyState.round.number.value ?? map.round + 1,

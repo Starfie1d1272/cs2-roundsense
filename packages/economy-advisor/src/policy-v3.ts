@@ -1,13 +1,18 @@
 import type { ItemId, Side } from '@roundsense/shared-types';
-import { rifleFor, smgFor } from './advisor.js';
 import {
-  advanceLossCounter,
-  lossPayoutTier,
   type PostLoadout,
   type PurchasePlan,
   planPurchases,
-  projectNextRoundMoney,
   resultingLoadout,
+  rifleFor,
+  smgFor,
+} from './advisor.js';
+import {
+  advanceLossCounter,
+  isFireGrenade,
+  projectNextRoundMoney,
+  resolveWinNextLossCounter,
+  validateGrenadeInventory,
 } from './mechanics/index.js';
 import {
   inferOpponentEconomy as inferFromCalibration,
@@ -131,12 +136,18 @@ export interface TrajectoryScenario {
   id: 'WIN' | 'LOSS_NO_PLANT' | 'LOSS_WITH_PLANT';
   assumptions: readonly string[];
   nextMoney: { min: number; max: number };
+  /**
+   * Next-round raw loss counter (`rawLossCounter`, uncapped; may exceed 4 so
+   * `c = 4` vs `c = 5+` remains distinguishable on a subsequent WIN), distinct
+   * from the payout tier (`lossPayoutTier`, clamped to `0..4`).
+   */
   nextLossIndex: Fact<number>;
   /** Explicit t+1 action and t+2 loss scenario; never a hidden save bank. */
   followingRound: {
     action: 'PRESERVE';
     outcome: 'LOSS_NO_PLANT';
     money: Fact<{ min: number; max: number }>;
+    /** Raw loss counter after t+1 LOSS (`rawLossCounter`, uncapped), distinct from payout tier (`0..4`). */
     lossIndex: Fact<number>;
     reachability: Fact<'UNKNOWN'>;
   };
@@ -325,9 +336,8 @@ export function utilityBundle(
     const desired = [...existing];
     let cost = 0;
     let added = 0;
-    const isFire = (g: ItemId) => g === 'molotov' || g === 'incendiary';
     const effectiveCount = (list: readonly ItemId[], g: ItemId) =>
-      isFire(g) ? list.filter(isFire).length : count(list, g);
+      isFireGrenade(g) ? list.filter(isFireGrenade).length : count(list, g);
     for (const item of combo) {
       if (desired.length >= maxCarry) break;
       const cap = grenadeCarryCap(item, rules) ?? 0;
@@ -580,8 +590,7 @@ function buildConditionalAlternatives(
       if (
         swapSpend >= 0 &&
         swapSpend <= budget &&
-        swapLoadout.grenades.length <= maxGrenadeCarry(rules) &&
-        count(swapLoadout.grenades, 'flash') <= 2
+        validateGrenadeInventory(swapLoadout.grenades, rules)
       ) {
         alternatives.push({
           condition: '手雷换闪',
@@ -632,7 +641,7 @@ function resolvePreviousRoundLost(state: PolicyV3State, side: Side): boolean | '
   if (known(state.round.number) && isHalfStartRound(state.round.number.value)) {
     return false;
   }
-  if (state.history.integrity !== 'COMPLETE' || !known(state.round.number)) {
+  if (!known(state.round.number)) {
     return 'UNKNOWN';
   }
   const previous = state.history.previousRounds.at(-1);
@@ -676,27 +685,21 @@ function trajectory(
     asOfSeq: state.player.lossIndex.asOfSeq,
   };
   const prevLost = resolvePreviousRoundLost(state, side);
+  const resolvedWinIndex = resolveWinNextLossCounter(rawCounter, prevLost);
   const winIndex: Fact<number> =
-    rawCounter <= 1
+    resolvedWinIndex !== 'UNKNOWN'
       ? {
           status: 'TRACKED',
-          value: 0,
+          value: resolvedWinIndex,
           source: 'CS2 loss-bonus rule',
           asOfSeq: state.player.lossIndex.asOfSeq,
         }
-      : prevLost !== 'UNKNOWN'
-        ? {
-            status: 'TRACKED',
-            value: advanceLossCounter(rawCounter, { outcome: 'WIN', prevLost }),
-            source: 'CS2 loss-bonus rule',
-            asOfSeq: state.player.lossIndex.asOfSeq,
-          }
-        : {
-            status: 'UNKNOWN',
-            source: 'win loss-index transition',
-            asOfSeq: state.player.lossIndex.asOfSeq,
-            reason: 'previous round outcome unknown under cold-start/partial history',
-          };
+      : {
+          status: 'UNKNOWN',
+          source: 'win loss-index transition',
+          asOfSeq: state.player.lossIndex.asOfSeq,
+          reason: 'previous round outcome unknown under cold-start/partial history',
+        };
   const nextRoundResets =
     known(state.round.number) &&
     (() => {
@@ -852,7 +855,7 @@ function futureAffordability(state: PolicyV3State, rules: EconomyRules): FutureA
   const { value: money } = state.player.money;
   const { value: lossIndex } = state.player.lossIndex;
   const { value: side } = state.round.side;
-  const lossReward = lossBonus(rules, lossPayoutTier(lossIndex, rules));
+  const lossReward = lossBonus(rules, lossIndex);
   const assumptions = [
     'LOSS_NO_PLANT scenario',
     '0 additional personal kill rewards',

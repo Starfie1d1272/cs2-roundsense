@@ -109,10 +109,10 @@ export class PolicyStateTracker {
       round?.phase === 'over' &&
       this.rawRound !== undefined &&
       rawCurrent !== undefined &&
-      rawCurrent !== this.rawRound &&
+      rawCurrent === this.rawRound + 1 &&
       this.roundBaseline &&
       this.terminalRecordedFor !== this.rawRound &&
-      this.integrity !== 'PARTIAL'
+      !sequenceGap
     ) {
       const terminalWinner = winner(round.win_team, seq);
       const planted = tracked(this.sawPlanted, 'continuous normal-player GSI round.bomb', seq);
@@ -121,7 +121,9 @@ export class PolicyStateTracker {
         { roundNumber: this.rawRound + 1, winner: terminalWinner, planted },
       ];
       this.terminalRecordedFor = this.rawRound;
-      if (terminalWinner.status !== 'UNKNOWN') this.integrity = 'COMPLETE';
+      if (terminalWinner.status !== 'UNKNOWN' && this.integrity === 'COLD_START') {
+        this.integrity = 'COMPLETE';
+      }
     }
 
     if (rawCurrent !== undefined && round?.phase !== 'over') {

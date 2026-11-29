@@ -1,94 +1,113 @@
 {
   "description": "CS2 two-layer consecutive-loss bonus transition golden fixtures (267 tournament bundles + 12 raw .dem, 0 counterexamples)",
-  "halfStartTransitions": [
-    {
-      "name": "R1 pistol win (c=1, prevLost=false -> 0)",
-      "roundNumber": 1,
-      "initialCounter": 1,
-      "outcome": "WIN",
-      "prevLost": false,
-      "expectedCounter": 0,
-      "expectedNextLossPayoutTier": 0,
-      "expectedNextLossReward": 1400
+  "halfStartTransitions": {
+    "evidence": {
+      "kind": "demo-verified",
+      "scope": "stock-competitive",
+      "reference": "267-match-corpus + 12-raw-dem (mp_starting_losses=1 half-start R1/R13)"
     },
-    {
-      "name": "R13 second-half pistol win (c=1, prevLost=false -> 0)",
-      "roundNumber": 13,
-      "initialCounter": 1,
-      "outcome": "WIN",
-      "prevLost": false,
-      "expectedCounter": 0,
-      "expectedNextLossPayoutTier": 0,
-      "expectedNextLossReward": 1400
-    }
-  ],
-  "singleWinAfterLossStreak": [
-    {
-      "lossesFromHalfStart": 1,
-      "preWinCounter": 2,
-      "postWinCounter": 0,
-      "nextLossPayoutTier": 0,
-      "nextLossReward": 1400,
-      "postFinalLossCounter": 1
+    "cases": [
+      {
+        "name": "R1 pistol win (c=1, prevLost=false -> 0)",
+        "roundNumber": 1,
+        "initialCounter": 1,
+        "outcome": "WIN",
+        "prevLost": false,
+        "expectedCounter": 0,
+        "expectedNextLossPayoutTier": 0,
+        "expectedNextLossReward": 1400
+      },
+      {
+        "name": "R13 second-half pistol win (c=1, prevLost=false -> 0)",
+        "roundNumber": 13,
+        "initialCounter": 1,
+        "outcome": "WIN",
+        "prevLost": false,
+        "expectedCounter": 0,
+        "expectedNextLossPayoutTier": 0,
+        "expectedNextLossReward": 1400
+      }
+    ]
+  },
+  "singleWinAfterLossStreak": {
+    "evidence": {
+      "kind": "demo-verified",
+      "scope": "stock-competitive",
+      "reference": "267-match-corpus + 12-raw-dem (c=4->2 $2400 vs c=5+->3 $2900)"
     },
-    {
-      "lossesFromHalfStart": 2,
-      "preWinCounter": 3,
-      "postWinCounter": 1,
-      "nextLossPayoutTier": 1,
-      "nextLossReward": 1900,
-      "postFinalLossCounter": 2
-    },
-    {
-      "lossesFromHalfStart": 3,
-      "preWinCounter": 4,
-      "postWinCounter": 2,
-      "nextLossPayoutTier": 2,
-      "nextLossReward": 2400,
-      "postFinalLossCounter": 3
-    },
-    {
-      "lossesFromHalfStart": 4,
-      "preWinCounter": 5,
-      "postWinCounter": 3,
-      "nextLossPayoutTier": 3,
-      "nextLossReward": 2900,
-      "postFinalLossCounter": 4
-    },
-    {
-      "lossesFromHalfStart": 5,
-      "preWinCounter": 6,
-      "postWinCounter": 3,
-      "nextLossPayoutTier": 3,
-      "nextLossReward": 2900,
-      "postFinalLossCounter": 4
-    },
-    {
-      "lossesFromHalfStart": 6,
-      "preWinCounter": 7,
-      "postWinCounter": 3,
-      "nextLossPayoutTier": 3,
-      "nextLossReward": 2900,
-      "postFinalLossCounter": 4
-    },
-    {
-      "lossesFromHalfStart": 7,
-      "preWinCounter": 8,
-      "postWinCounter": 3,
-      "nextLossPayoutTier": 3,
-      "nextLossReward": 2900,
-      "postFinalLossCounter": 4
-    },
-    {
-      "lossesFromHalfStart": 8,
-      "preWinCounter": 9,
-      "postWinCounter": 3,
-      "nextLossPayoutTier": 3,
-      "nextLossReward": 2900,
-      "postFinalLossCounter": 4
-    }
-  ],
+    "cases": [
+      {
+        "lossesFromHalfStart": 1,
+        "preWinCounter": 2,
+        "postWinCounter": 0,
+        "nextLossPayoutTier": 0,
+        "nextLossReward": 1400,
+        "postFinalLossCounter": 1
+      },
+      {
+        "lossesFromHalfStart": 2,
+        "preWinCounter": 3,
+        "postWinCounter": 1,
+        "nextLossPayoutTier": 1,
+        "nextLossReward": 1900,
+        "postFinalLossCounter": 2
+      },
+      {
+        "lossesFromHalfStart": 3,
+        "preWinCounter": 4,
+        "postWinCounter": 2,
+        "nextLossPayoutTier": 2,
+        "nextLossReward": 2400,
+        "postFinalLossCounter": 3
+      },
+      {
+        "lossesFromHalfStart": 4,
+        "preWinCounter": 5,
+        "postWinCounter": 3,
+        "nextLossPayoutTier": 3,
+        "nextLossReward": 2900,
+        "postFinalLossCounter": 4
+      },
+      {
+        "lossesFromHalfStart": 5,
+        "preWinCounter": 6,
+        "postWinCounter": 3,
+        "nextLossPayoutTier": 3,
+        "nextLossReward": 2900,
+        "postFinalLossCounter": 4
+      },
+      {
+        "lossesFromHalfStart": 6,
+        "preWinCounter": 7,
+        "postWinCounter": 3,
+        "nextLossPayoutTier": 3,
+        "nextLossReward": 2900,
+        "postFinalLossCounter": 4
+      },
+      {
+        "lossesFromHalfStart": 7,
+        "preWinCounter": 8,
+        "postWinCounter": 3,
+        "nextLossPayoutTier": 3,
+        "nextLossReward": 2900,
+        "postFinalLossCounter": 4
+      },
+      {
+        "lossesFromHalfStart": 8,
+        "preWinCounter": 9,
+        "postWinCounter": 3,
+        "nextLossPayoutTier": 3,
+        "nextLossReward": 2900,
+        "postFinalLossCounter": 4
+      }
+    ]
+  },
   "winStreakDecayFromFourLosses": {
+    "evidence": {
+      "kind": "demo-verified",
+      "scope": "stock-competitive",
+      "reference": "267-match-corpus + 12-raw-dem (e.g. parivision-vs-faze-anubis.dem 9->3->2->1)"
+    },
     "initialCounter": 1,
     "losses": 4,
     "counterAfterLosses": 5,
@@ -120,6 +139,50 @@
         "expectedCounter": 0,
         "ifLoseNextPayoutTier": 0,
         "ifLoseNextReward": 1400
+      }
+    ]
+  },
+  "unresolvedHistoryDeterminism": {
+    "evidence": {
+      "kind": "synthetic",
+      "scope": "stock-competitive",
+      "reference": "mathematical reachability: rawCounter >= 4 implies prevLost === true under mp_starting_losses=1"
+    },
+    "cases": [
+      {
+        "rawCounter": 0,
+        "prevLost": "UNKNOWN",
+        "expected": 0
+      },
+      {
+        "rawCounter": 1,
+        "prevLost": "UNKNOWN",
+        "expected": 0
+      },
+      {
+        "rawCounter": 2,
+        "prevLost": "UNKNOWN",
+        "expected": "UNKNOWN"
+      },
+      {
+        "rawCounter": 3,
+        "prevLost": "UNKNOWN",
+        "expected": "UNKNOWN"
+      },
+      {
+        "rawCounter": 4,
+        "prevLost": "UNKNOWN",
+        "expected": 2
+      },
+      {
+        "rawCounter": 5,
+        "prevLost": "UNKNOWN",
+        "expected": 3
+      },
+      {
+        "rawCounter": 9,
+        "prevLost": "UNKNOWN",
+        "expected": 3
       }
     ]
   }

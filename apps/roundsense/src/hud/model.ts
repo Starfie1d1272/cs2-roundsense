@@ -1,6 +1,7 @@
 import {
   classifyNextBuyCapability,
   DEFAULT_RULES,
+  type EconomyRules,
   type PolicyMode,
   type PolicyV3Output,
   type PolicyV3State,
@@ -105,8 +106,6 @@ function mapPurchases(
   }));
 }
 
-const AWP_ARMOR_THRESHOLD = price(DEFAULT_RULES, 'awp') + price(DEFAULT_RULES, 'kevlar');
-
 export function optionForRecommendation(
   policy: PolicyV3Output,
   option: RecommendationOption,
@@ -114,7 +113,9 @@ export function optionForRecommendation(
   helmet: boolean,
   awpPriority: HudSettings['awpPriority'] = 'NEUTRAL',
   side?: 'CT' | 'T',
+  rules: EconomyRules = DEFAULT_RULES,
 ): HudOption {
+  const awpArmorThreshold = price(rules, 'awp') + price(rules, 'kevlar');
   const capabilityToProtect =
     'protectedCapability' in option.spendingGuidance
       ? option.spendingGuidance.protectedCapability
@@ -141,7 +142,7 @@ export function optionForRecommendation(
         (policy.futureAffordability.status === 'NOT_APPLICABLE' &&
           policy.futureAffordability.reason === 'POST_PISTOL_STRATEGY'))
     ) {
-      return classifyNextBuyCapability(side, cash);
+      return classifyNextBuyCapability(side, cash, rules);
     }
     return 'NOT_EVALUATED';
   };
@@ -163,7 +164,7 @@ export function optionForRecommendation(
     lossWithPlantCapability,
     futureCapability,
     awpNextReady:
-      awpPriority !== 'NEUTRAL' && lossNextMoney !== null && lossNextMoney >= AWP_ARMOR_THRESHOLD,
+      awpPriority !== 'NEUTRAL' && lossNextMoney !== null && lossNextMoney >= awpArmorThreshold,
     conditionalAlternatives: option.conditionalAlternatives.map((alt) => ({
       condition: alt.condition,
       purchases: mapPurchases(alt.purchases, armor, helmet),
@@ -220,7 +221,10 @@ export class HudRuntime {
   private revision = 0;
   private settings: HudSettings = { ...DEFAULT_HUD_SETTINGS };
   private integrityLost = false;
-  constructor(private readonly staleAfterMs = HUD_STALE_AFTER_MS) {}
+  constructor(
+    private readonly staleAfterMs = HUD_STALE_AFTER_MS,
+    private readonly rules: EconomyRules = DEFAULT_RULES,
+  ) {}
 
   observe(receipt: GsiReceipt): void {
     const providerId = receipt.payload.provider?.steamid ?? this.identity.split('/')[0] ?? '';
@@ -315,7 +319,7 @@ export class HudRuntime {
         asOfSeq: receipt.seq,
         reason: 'incomplete current inventory',
       };
-    const policy = recommendPolicyV3(state);
+    const policy = recommendPolicyV3(state, this.rules);
     const armor = current?.armor ?? 0;
     const helmet = current?.hasHelmet ?? false;
     const { money, lossIndex } = state.player;
@@ -329,7 +333,15 @@ export class HudRuntime {
       unresolved: [...policy.unresolved],
       options: side
         ? policy.options.map((option) =>
-            optionForRecommendation(policy, option, armor, helmet, this.settings.awpPriority, side),
+            optionForRecommendation(
+              policy,
+              option,
+              armor,
+              helmet,
+              this.settings.awpPriority,
+              side,
+              this.rules,
+            ),
           )
         : [],
     };

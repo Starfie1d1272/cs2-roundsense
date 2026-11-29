@@ -531,32 +531,53 @@ describe('Policy V3 deterministic core', () => {
     );
   });
 
-  it('keeps WIN loss-index transition UNKNOWN when history is missing (COLD_START/PARTIAL) for c >= 2', () => {
-    // Missing previous-round win/loss history prevents resolving prevLost for c >= 2
-    const coldStart = state({
-      round: { ...state().round, number: observed(5), context: observed('NORMAL') },
-    });
-    coldStart.player.lossIndex = observed(3);
-    const scenario = recommendPolicyV3(coldStart).options[0]?.trajectory.find(
-      (item) => item.id === 'WIN',
-    );
-    expect(scenario?.nextLossIndex.status).toBe('UNKNOWN');
-    expect(scenario?.nextMoney.min).toBeLessThan(scenario?.nextMoney.max ?? 0);
-    expect(scenario?.followingRound.money.status).toBe('UNKNOWN');
+  it('keeps WIN loss-index transition UNKNOWN only for c = 2/3 without previous round, and deterministically resolves c = 4/5/9', () => {
+    for (const c of [2, 3]) {
+      const coldStart = state({
+        round: { ...state().round, number: observed(5), context: observed('NORMAL') },
+      });
+      coldStart.player.lossIndex = observed(c);
+      const scenario = recommendPolicyV3(coldStart).options[0]?.trajectory.find(
+        (item) => item.id === 'WIN',
+      );
+      expect(scenario?.nextLossIndex.status).toBe('UNKNOWN');
+      expect(scenario?.nextMoney.min).toBeLessThan(scenario?.nextMoney.max ?? 0);
+      expect(scenario?.followingRound.money.status).toBe('UNKNOWN');
+    }
 
-    const partial = state({
-      round: { ...state().round, number: observed(5), context: observed('NORMAL') },
-      history: {
-        integrity: 'PARTIAL',
-        previousRounds: [{ roundNumber: 4, winner: observed('CT'), planted: observed(false) }],
-      },
-    });
-    partial.player.lossIndex = observed(4);
-    const partialWin = recommendPolicyV3(partial).options[0]?.trajectory.find(
-      (item) => item.id === 'WIN',
-    );
-    expect(partialWin?.nextLossIndex.status).toBe('UNKNOWN');
-    expect(partialWin?.followingRound.money.status).toBe('UNKNOWN');
+    // c >= 4 mathematically implies prevLost === true under startingLosses = 1, even in COLD_START / PARTIAL
+    for (const [c, expectedWinIndex] of [
+      [4, 2],
+      [5, 3],
+      [9, 3],
+    ] as const) {
+      const coldStart = state({
+        round: { ...state().round, number: observed(8), context: observed('NORMAL') },
+      });
+      coldStart.player.lossIndex = observed(c);
+      const coldWin = recommendPolicyV3(coldStart).options[0]?.trajectory.find(
+        (item) => item.id === 'WIN',
+      );
+      expect(coldWin?.nextLossIndex).toMatchObject({ status: 'TRACKED', value: expectedWinIndex });
+      expect(coldWin?.followingRound.money.status).toBe('TRACKED');
+
+      const partial = state({
+        round: { ...state().round, number: observed(8), context: observed('NORMAL') },
+        history: {
+          integrity: 'PARTIAL',
+          previousRounds: [{ roundNumber: 5, winner: observed('CT'), planted: observed(false) }],
+        },
+      });
+      partial.player.lossIndex = observed(c);
+      const partialWin = recommendPolicyV3(partial).options[0]?.trajectory.find(
+        (item) => item.id === 'WIN',
+      );
+      expect(partialWin?.nextLossIndex).toMatchObject({
+        status: 'TRACKED',
+        value: expectedWinIndex,
+      });
+      expect(partialWin?.followingRound.money.status).toBe('TRACKED');
+    }
   });
 
   it('tracks WIN loss-index transition and t+2 cash accurately under COMPLETE history for c = 2/3/4/5+', () => {

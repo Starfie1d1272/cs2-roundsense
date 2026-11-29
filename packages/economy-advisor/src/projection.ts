@@ -3,7 +3,6 @@ import type { EconomyRules } from './rules.js';
 import { price } from './rules.js';
 
 export {
-  calculateRoundMoney,
   killRewardsTotal,
   type ProjectionInput,
   projectNextRoundMoney,
