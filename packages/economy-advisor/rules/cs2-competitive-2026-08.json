@@ -39,7 +39,7 @@
     }
   },
   "notes": {
-    "lossBonusRule": "mp_starting_losses=1 → half starts count 1; loss +1 (cap 4); win decrement UNRESOLVED (corpus: payout-tier drop 1 across any win; candidate internal decrement 2 under documented update order; cap decrement runtime-unverified — see docs/experiments/loss-counter-runtime.md)",
+    "lossBonusRule": "Two-layer rule verified across 267 tournament match bundles + 12 raw .dem files (0 counterexamples): (1) payout tier clamps raw counter to 0..4 ($1400/$1900/$2400/$2900/$3400); (2) raw counter starts at mp_starting_losses=1 per half, increments uncapped +1 on LOSS (preserving c=4 vs c=5+ distinction), and on WIN transitions to max(0, min(c,5)-2) when prevLost=true (2->0, 3->1, 4->2, 5+->3) or max(0, c-1) when prevLost=false (including half-start rounds).",
     "buytime": "mp_buytime 20 counts from freeze end (H2): buys observed at freezeEnd+19.6s; exact close unverified (controlled test pending)",
     "moneySpent": "snapshot of native m_iCashSpentThisRound at round_freeze_end; excludes post-freeze buys/refunds; sellback semantics unresolved",
     "pricesSource": "objective item prices, kill awards, buy teams, grenade limits, and competitive constants are sourced from @cs2-toolkit/game-data",

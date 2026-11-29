@@ -8,15 +8,22 @@ import {
   smgFor,
 } from './advisor.js';
 import {
+  advanceLossCounter,
+  isFireGrenade,
+  projectNextRoundMoney,
+  resolveWinNextLossCounter,
+  validateGrenadeInventory,
+} from './mechanics/index.js';
+import {
   inferOpponentEconomy as inferFromCalibration,
   type OpponentFeatureInput,
 } from './opponent-economy.js';
-import { projectNextRoundMoney } from './projection.js';
 import {
   DEFAULT_RULES,
+  type EconomyRules,
   grenadeCarryCap,
   lossBonus,
-  MAX_GRENADE_CARRY,
+  maxGrenadeCarry,
   price,
   weaponClassOf,
 } from './rules.js';
@@ -129,12 +136,18 @@ export interface TrajectoryScenario {
   id: 'WIN' | 'LOSS_NO_PLANT' | 'LOSS_WITH_PLANT';
   assumptions: readonly string[];
   nextMoney: { min: number; max: number };
+  /**
+   * Next-round raw loss counter (`rawLossCounter`, uncapped; may exceed 4 so
+   * `c = 4` vs `c = 5+` remains distinguishable on a subsequent WIN), distinct
+   * from the payout tier (`lossPayoutTier`, clamped to `0..4`).
+   */
   nextLossIndex: Fact<number>;
   /** Explicit t+1 action and t+2 loss scenario; never a hidden save bank. */
   followingRound: {
     action: 'PRESERVE';
     outcome: 'LOSS_NO_PLANT';
     money: Fact<{ min: number; max: number }>;
+    /** Raw loss counter after t+1 LOSS (`rawLossCounter`, uncapped), distinct from payout tier (`0..4`). */
     lossIndex: Fact<number>;
     reachability: Fact<'UNKNOWN'>;
   };
@@ -241,25 +254,33 @@ function paidPistolFor(side: Side): ItemId {
  * Unified canonical full-utility target cash derived directly from the planner's
  * side rifle, base armor, and top 4-grenade combo (CT $4,850, T $4,900).
  */
-export function fullUtilityTargetCash(side: Side): number {
+export function fullUtilityTargetCash(side: Side, rules: EconomyRules = DEFAULT_RULES): number {
   const items: ItemId[] = [rifleFor(side), baseArmorFor(side), ...UTILITY_COMBOS[side][0]!];
-  return items.reduce((total, item) => total + price(DEFAULT_RULES, item), 0);
+  return items.reduce((total, item) => total + price(rules, item), 0);
 }
 
-function nextBuyTargetCash(side: Side, capability: ProtectedNextBuyCapability): number {
+function nextBuyTargetCash(
+  side: Side,
+  capability: ProtectedNextBuyCapability,
+  rules: EconomyRules,
+): number {
   const items: ItemId[] = [rifleFor(side), baseArmorFor(side)];
   if (capability === 'RIFLE_ARMOR_BASIC_UTILITY') items.push('smoke', 'flash');
-  return items.reduce((total, item) => total + price(DEFAULT_RULES, item), 0);
+  return items.reduce((total, item) => total + price(rules, item), 0);
 }
 
 export type NextBuyCapabilityTier =
   'FULL_UTILITY' | 'RIFLE_ARMOR_BASIC_UTILITY' | 'RIFLE_ARMOR' | 'INSUFFICIENT';
 
-export function classifyNextBuyCapability(side: Side, cash: number): NextBuyCapabilityTier {
-  if (cash >= fullUtilityTargetCash(side)) return 'FULL_UTILITY';
-  if (cash >= nextBuyTargetCash(side, 'RIFLE_ARMOR_BASIC_UTILITY'))
+export function classifyNextBuyCapability(
+  side: Side,
+  cash: number,
+  rules: EconomyRules = DEFAULT_RULES,
+): NextBuyCapabilityTier {
+  if (cash >= fullUtilityTargetCash(side, rules)) return 'FULL_UTILITY';
+  if (cash >= nextBuyTargetCash(side, 'RIFLE_ARMOR_BASIC_UTILITY', rules))
     return 'RIFLE_ARMOR_BASIC_UTILITY';
-  if (cash >= nextBuyTargetCash(side, 'RIFLE_ARMOR')) return 'RIFLE_ARMOR';
+  if (cash >= nextBuyTargetCash(side, 'RIFLE_ARMOR', rules)) return 'RIFLE_ARMOR';
   return 'INSUFFICIENT';
 }
 
@@ -296,9 +317,15 @@ function isCompleteLoadout(side: Side, loadout: PostLoadout, inventory: Inventor
  * Unified utility planning from common side combos, respecting existing grenades
  * and real incremental cost within the remaining budget.
  */
-export function utilityBundle(side: Side, inventory: InventoryState, budget: number): ItemId[] {
+export function utilityBundle(
+  side: Side,
+  inventory: InventoryState,
+  budget: number,
+  rules: EconomyRules = DEFAULT_RULES,
+): ItemId[] {
+  const maxCarry = maxGrenadeCarry(rules);
   const existing = [...inventory.grenades];
-  if (existing.length >= MAX_GRENADE_CARRY || budget < price(DEFAULT_RULES, 'flash')) {
+  if (existing.length >= maxCarry || budget < price(rules, 'flash')) {
     return existing;
   }
 
@@ -309,17 +336,16 @@ export function utilityBundle(side: Side, inventory: InventoryState, budget: num
     const desired = [...existing];
     let cost = 0;
     let added = 0;
-    const isFire = (g: ItemId) => g === 'molotov' || g === 'incendiary';
     const effectiveCount = (list: readonly ItemId[], g: ItemId) =>
-      isFire(g) ? list.filter(isFire).length : count(list, g);
+      isFireGrenade(g) ? list.filter(isFireGrenade).length : count(list, g);
     for (const item of combo) {
-      if (desired.length >= MAX_GRENADE_CARRY) break;
-      const cap = grenadeCarryCap(item) ?? 0;
+      if (desired.length >= maxCarry) break;
+      const cap = grenadeCarryCap(item, rules) ?? 0;
       const needed = count(combo, item) - effectiveCount(desired, item);
       if (needed <= 0) continue;
       for (let i = 0; i < needed; i++) {
-        if (desired.length >= MAX_GRENADE_CARRY || effectiveCount(desired, item) >= cap) break;
-        const unit = price(DEFAULT_RULES, item);
+        if (desired.length >= maxCarry || effectiveCount(desired, item) >= cap) break;
+        const unit = price(rules, item);
         if (cost + unit > budget) break;
         desired.push(item);
         cost += unit;
@@ -331,7 +357,8 @@ export function utilityBundle(side: Side, inventory: InventoryState, budget: num
     // otherwise keep the partial fill that adds the most effective utility.
     const fullComboMet = combo.every(
       (item) =>
-        effectiveCount(desired, item) >= Math.min(count(combo, item), grenadeCarryCap(item) ?? 0),
+        effectiveCount(desired, item) >=
+        Math.min(count(combo, item), grenadeCarryCap(item, rules) ?? 0),
     );
     if (fullComboMet) return desired;
     if (added > bestAddedCount) {
@@ -362,13 +389,14 @@ function buildCandidatePlan(
   budget: number,
   coreItems: readonly ItemId[],
   preferVesthelm: boolean,
+  rules: EconomyRules,
 ): PurchasePlan | null {
-  const core = planPurchases(inventory, compact(coreItems), DEFAULT_RULES, side);
+  const core = planPurchases(inventory, compact(coreItems), rules, side);
   if (!core.isComplete || core.totalCost > budget) return null;
 
-  const utility = utilityBundle(side, inventory, budget - core.totalCost);
+  const utility = utilityBundle(side, inventory, budget - core.totalCost, rules);
   let desired: ItemId[] = [...coreItems, ...utility];
-  let plan = planPurchases(inventory, compact(desired), DEFAULT_RULES, side);
+  let plan = planPurchases(inventory, compact(desired), rules, side);
   if (!plan.isComplete || plan.totalCost > budget) {
     desired = [...coreItems];
     plan = core;
@@ -376,11 +404,11 @@ function buildCandidatePlan(
 
   // CT normal rounds prioritize utility over helmet; top up helmet if budget remains.
   if (side === 'CT' && !preferVesthelm) {
-    const loadout = resultingLoadout(inventory, plan.purchases);
+    const loadout = resultingLoadout(inventory, plan.purchases, rules);
     if (loadout.armor > 0 && !loadout.hasHelmet) {
       const withHelmet = desired.filter((item) => item !== 'kevlar');
       withHelmet.push('kevlar_helmet');
-      const upgraded = planPurchases(inventory, compact(withHelmet), DEFAULT_RULES, side);
+      const upgraded = planPurchases(inventory, compact(withHelmet), rules, side);
       if (upgraded.isComplete && upgraded.totalCost <= budget) {
         plan = upgraded;
       }
@@ -397,6 +425,7 @@ function planLoadout(
   side: Side,
   inventory: InventoryState,
   budget: number,
+  rules: EconomyRules,
   options: LoadoutPlanOptions = {},
 ): PurchasePlan | null {
   const preferVesthelm = options.preferVesthelm ?? side === 'T';
@@ -406,7 +435,7 @@ function planLoadout(
 
   const tryCore = (weapon?: ItemId): PurchasePlan | null => {
     const base = weapon ? [weapon, primaryArmor] : [primaryArmor];
-    const first = buildCandidatePlan(side, inventory, budget, base, preferVesthelm);
+    const first = buildCandidatePlan(side, inventory, budget, base, preferVesthelm, rules);
     if (first) return first;
     if (fallbackArmor) {
       const second = buildCandidatePlan(
@@ -415,6 +444,7 @@ function planLoadout(
         budget,
         weapon ? [weapon, fallbackArmor] : [fallbackArmor],
         false,
+        rules,
       );
       if (second) return second;
     }
@@ -435,8 +465,8 @@ function planLoadout(
     if (requireArmor) return null;
     const utilOnly = planPurchases(
       inventory,
-      compact(utilityBundle(side, inventory, budget)),
-      DEFAULT_RULES,
+      compact(utilityBundle(side, inventory, budget, rules)),
+      rules,
       side,
     );
     return utilOnly.isComplete && utilOnly.totalCost <= budget ? utilOnly : null;
@@ -445,7 +475,7 @@ function planLoadout(
   const retained = inventory.primary;
   const hasRetainedRifleOrAwp = hasMainRifleOrAwp(retained) || hasEcoRifle(retained);
   const hasRetainedSmg =
-    retained !== null && retained !== undefined && weaponClassOf(retained) === 'smg';
+    retained !== null && retained !== undefined && weaponClassOf(retained, rules) === 'smg';
 
   // 2. Retained primary: keep rifle/AWP; upgrade SMG only when a full main-rifle loadout fits.
   if (hasRetainedRifleOrAwp) return tryRetainedTopUp();
@@ -453,7 +483,7 @@ function planLoadout(
     const upgrade = tryCore(rifleFor(side));
     if (
       upgrade &&
-      isCompleteLoadout(side, resultingLoadout(inventory, upgrade.purchases), inventory)
+      isCompleteLoadout(side, resultingLoadout(inventory, upgrade.purchases, rules), inventory)
     ) {
       return upgrade;
     }
@@ -464,7 +494,7 @@ function planLoadout(
   const mainRifle = tryCore(rifleFor(side));
   if (
     mainRifle &&
-    isCompleteLoadout(side, resultingLoadout(inventory, mainRifle.purchases), inventory)
+    isCompleteLoadout(side, resultingLoadout(inventory, mainRifle.purchases, rules), inventory)
   ) {
     return mainRifle;
   }
@@ -473,16 +503,19 @@ function planLoadout(
   if (side === 'T') {
     // Cologne Major 2026: T $3,700-$4,199 strongly favors Galil+VH+utility over bare AK+VH.
     const galil = tryCore('galil');
-    if (galil && effectiveGrenadeCount(resultingLoadout(inventory, galil.purchases)) >= 2) {
+    if (galil && effectiveGrenadeCount(resultingLoadout(inventory, galil.purchases, rules)) >= 2) {
       return galil;
     }
     if (mainRifle) return mainRifle;
     if (galil) return galil;
   } else {
-    if (mainRifle && effectiveGrenadeCount(resultingLoadout(inventory, mainRifle.purchases)) >= 1) {
+    if (
+      mainRifle &&
+      effectiveGrenadeCount(resultingLoadout(inventory, mainRifle.purchases, rules)) >= 1
+    ) {
       return mainRifle;
     }
-    if (smg && effectiveGrenadeCount(resultingLoadout(inventory, smg.purchases)) >= 2) {
+    if (smg && effectiveGrenadeCount(resultingLoadout(inventory, smg.purchases, rules)) >= 2) {
       return smg;
     }
     if (mainRifle) return mainRifle;
@@ -502,7 +535,7 @@ function planLoadout(
       ['flash'],
     ];
     for (const candidate of lightExtras) {
-      const plan = planPurchases(inventory, compact(candidate), DEFAULT_RULES, side);
+      const plan = planPurchases(inventory, compact(candidate), rules, side);
       if (plan.isComplete && plan.totalCost > 0 && plan.totalCost <= budget) return plan;
     }
   }
@@ -520,6 +553,7 @@ function buildConditionalAlternatives(
   inventory: InventoryState,
   plan: PurchasePlan,
   budget: number,
+  rules: EconomyRules,
 ): ConditionalAlternative[] {
   const alternatives: ConditionalAlternative[] = [];
   const boughtItems = plan.purchases.flatMap((p) =>
@@ -527,7 +561,7 @@ function buildConditionalAlternatives(
   );
 
   if (side === 'CT' && !inventory.hasDefuseKit && !boughtItems.includes('defuse_kit')) {
-    const kitSpend = plan.totalCost + price(DEFAULT_RULES, 'defuse_kit');
+    const kitSpend = plan.totalCost + price(rules, 'defuse_kit');
     if (kitSpend <= budget) {
       alternatives.push({
         condition: '若队友无钳',
@@ -539,7 +573,7 @@ function buildConditionalAlternatives(
   }
 
   if (side === 'T' && boughtItems.includes('he')) {
-    const loadout = resultingLoadout(inventory, plan.purchases);
+    const loadout = resultingLoadout(inventory, plan.purchases, rules);
     if (count(loadout.grenades, 'flash') < 2) {
       let replaced = false;
       const swappedPurchases = compact(
@@ -551,13 +585,12 @@ function buildConditionalAlternatives(
           return item;
         }),
       );
-      const swapSpend = plan.totalCost - price(DEFAULT_RULES, 'he') + price(DEFAULT_RULES, 'flash');
-      const swapLoadout = resultingLoadout(inventory, swappedPurchases);
+      const swapSpend = plan.totalCost - price(rules, 'he') + price(rules, 'flash');
+      const swapLoadout = resultingLoadout(inventory, swappedPurchases, rules);
       if (
         swapSpend >= 0 &&
         swapSpend <= budget &&
-        swapLoadout.grenades.length <= MAX_GRENADE_CARRY &&
-        count(swapLoadout.grenades, 'flash') <= 2
+        validateGrenadeInventory(swapLoadout.grenades, rules)
       ) {
         alternatives.push({
           condition: '手雷换闪',
@@ -598,18 +631,47 @@ function economyResetReason(state: PolicyV3State): 'HALF_END_RESET' | 'MATCH_POI
   return null;
 }
 
-function trajectory(state: PolicyV3State, spend: number): TrajectoryScenario[] {
+function isHalfStartRound(roundNumber: number): boolean {
+  return (
+    roundNumber === 1 || roundNumber === 13 || (roundNumber > 24 && (roundNumber - 25) % 3 === 0)
+  );
+}
+
+function resolvePreviousRoundLost(state: PolicyV3State, side: Side): boolean | 'UNKNOWN' {
+  if (known(state.round.number) && isHalfStartRound(state.round.number.value)) {
+    return false;
+  }
+  if (!known(state.round.number)) {
+    return 'UNKNOWN';
+  }
+  const previous = state.history.previousRounds.at(-1);
+  if (
+    !previous ||
+    previous.roundNumber !== state.round.number.value - 1 ||
+    !known(previous.winner)
+  ) {
+    return 'UNKNOWN';
+  }
+  return previous.winner.value !== side;
+}
+
+function trajectory(
+  state: PolicyV3State,
+  spend: number,
+  rules: EconomyRules,
+): TrajectoryScenario[] {
   if (economyResetReason(state) !== null) return [];
   if (!known(state.player.money) || !known(state.player.lossIndex) || !known(state.round.side))
     return [];
   const side = state.round.side.value;
+  const rawCounter = state.player.lossIndex.value;
   const projected = projectNextRoundMoney({
     money: state.player.money.value,
     spendNow: spend,
     side,
-    lossStreak: state.player.lossIndex.value,
+    lossStreak: rawCounter,
     kills: [],
-    rules: DEFAULT_RULES,
+    rules,
   });
   const assumptions = [
     '0 additional personal kill rewards',
@@ -618,23 +680,25 @@ function trajectory(state: PolicyV3State, spend: number): TrajectoryScenario[] {
   ];
   const lossIndex: Fact<number> = {
     status: 'TRACKED',
-    value: Math.min(4, state.player.lossIndex.value + 1),
+    value: advanceLossCounter(rawCounter, { outcome: 'LOSS' }),
     source: 'CS2 loss-bonus rule',
     asOfSeq: state.player.lossIndex.asOfSeq,
   };
+  const prevLost = resolvePreviousRoundLost(state, side);
+  const resolvedWinIndex = resolveWinNextLossCounter(rawCounter, prevLost);
   const winIndex: Fact<number> =
-    state.player.lossIndex.value === 1
+    resolvedWinIndex !== 'UNKNOWN'
       ? {
           status: 'TRACKED',
-          value: 0,
-          source: 'Windows runtime-observed win transition 1→0',
+          value: resolvedWinIndex,
+          source: 'CS2 loss-bonus rule',
           asOfSeq: state.player.lossIndex.asOfSeq,
         }
       : {
           status: 'UNKNOWN',
           source: 'win loss-index transition',
           asOfSeq: state.player.lossIndex.asOfSeq,
-          reason: 'full win-decrement semantics not calibrated',
+          reason: 'previous round outcome unknown under cold-start/partial history',
         };
   const nextRoundResets =
     known(state.round.number) &&
@@ -660,7 +724,9 @@ function trajectory(state: PolicyV3State, spend: number): TrajectoryScenario[] {
           status: 'UNKNOWN',
           source: 't+2 projection',
           asOfSeq: nextLoss.asOfSeq,
-          reason: 't+1 win loss-index transition is uncalibrated',
+          reason: nextRoundResets
+            ? 'next round resets economy'
+            : 't+1 win loss-index transition requires previous round outcome',
         },
         lossIndex: nextLoss,
         reachability,
@@ -672,7 +738,7 @@ function trajectory(state: PolicyV3State, spend: number): TrajectoryScenario[] {
       side,
       lossStreak: nextLoss.value,
       kills: [],
-      rules: DEFAULT_RULES,
+      rules,
     });
     const secondMax = projectNextRoundMoney({
       money: nextMoney.max,
@@ -680,7 +746,7 @@ function trajectory(state: PolicyV3State, spend: number): TrajectoryScenario[] {
       side,
       lossStreak: nextLoss.value,
       kills: [],
-      rules: DEFAULT_RULES,
+      rules,
     });
     return {
       action: 'PRESERVE',
@@ -693,7 +759,7 @@ function trajectory(state: PolicyV3State, spend: number): TrajectoryScenario[] {
       },
       lossIndex: {
         status: 'TRACKED',
-        value: Math.min(4, nextLoss.value + 1),
+        value: advanceLossCounter(nextLoss.value, { outcome: 'LOSS' }),
         source: 'CS2 loss-bonus rule',
         asOfSeq: nextLoss.asOfSeq,
       },
@@ -747,7 +813,7 @@ function trajectory(state: PolicyV3State, spend: number): TrajectoryScenario[] {
  * - CT: M4 + Kevlar ($3,550) / + Smoke + Flash ($4,050)
  * - T:  AK + Vesthelm ($3,700) / + Smoke + Flash ($4,200)
  */
-function futureAffordability(state: PolicyV3State): FutureAffordabilitySet {
+function futureAffordability(state: PolicyV3State, rules: EconomyRules): FutureAffordabilitySet {
   if (!known(state.round.context)) {
     return {
       status: 'UNKNOWN',
@@ -789,7 +855,7 @@ function futureAffordability(state: PolicyV3State): FutureAffordabilitySet {
   const { value: money } = state.player.money;
   const { value: lossIndex } = state.player.lossIndex;
   const { value: side } = state.round.side;
-  const lossReward = lossBonus(DEFAULT_RULES, lossIndex);
+  const lossReward = lossBonus(rules, lossIndex);
   const assumptions = [
     'LOSS_NO_PLANT scenario',
     '0 additional personal kill rewards',
@@ -797,7 +863,7 @@ function futureAffordability(state: PolicyV3State): FutureAffordabilitySet {
     'canonical fresh-buy cash boundary; not a future inventory fact',
   ];
   const boundary = (capability: ProtectedNextBuyCapability): FutureAffordabilityBoundary => {
-    const targetCash = nextBuyTargetCash(side, capability);
+    const targetCash = nextBuyTargetCash(side, capability, rules);
     const requiredReserveNow = Math.max(0, targetCash - lossReward);
     const reachableWithNoSpend = money >= requiredReserveNow;
     return {
@@ -841,6 +907,7 @@ function buildOption(
   spendingGuidance: SpendingGuidance,
   strength: RecommendationOption['adviceStrength'],
   budget: number,
+  rules: EconomyRules,
   extraReasons: readonly PolicyReason[] = [],
   idPrefix?: string,
 ): RecommendationOption {
@@ -866,12 +933,12 @@ function buildOption(
     spendingGuidance,
     purchases: plan.purchases,
     bundleSpend: plan.totalCost,
-    resultingInventory: resultingLoadout(inventory, plan.purchases),
-    trajectory: trajectory(state, plan.totalCost),
+    resultingInventory: resultingLoadout(inventory, plan.purchases, rules),
+    trajectory: trajectory(state, plan.totalCost, rules),
     reasons,
     assumptions: ['normal-player GSI only'],
     conditionalAlternatives:
-      mode === 'PRESERVE' ? [] : buildConditionalAlternatives(side, inventory, plan, budget),
+      mode === 'PRESERVE' ? [] : buildConditionalAlternatives(side, inventory, plan, budget, rules),
     adviceStrength: strength,
   };
 }
@@ -880,6 +947,7 @@ function preserveOption(
   state: PolicyV3State,
   boundaries: FutureAffordabilitySet,
   strength: RecommendationOption['adviceStrength'],
+  rules: EconomyRules,
   extraReasons: readonly PolicyReason[] = [],
 ): RecommendationOption {
   const emptyPlan: PurchasePlan = {
@@ -896,25 +964,21 @@ function preserveOption(
     preserveGuidance(boundaries),
     strength,
     0,
+    rules,
     extraReasons,
   );
 }
 
 function previousPistolOutcome(state: PolicyV3State, side: Side): 'WIN' | 'LOSS' | 'UNKNOWN' {
-  if (state.history.integrity !== 'COMPLETE') return 'UNKNOWN';
-  const previous = state.history.previousRounds.at(-1);
-  if (
-    !previous ||
-    previous.roundNumber !== state.round.number.value! - 1 ||
-    !known(previous.winner)
-  )
-    return 'UNKNOWN';
-  return previous.winner.value === side ? 'WIN' : 'LOSS';
+  const prevLost = resolvePreviousRoundLost(state, side);
+  if (prevLost === 'UNKNOWN') return 'UNKNOWN';
+  return prevLost ? 'LOSS' : 'WIN';
 }
 
 function postPistolWinOptions(
   state: PolicyV3State,
   strength: RecommendationOption['adviceStrength'],
+  rules: EconomyRules,
 ): RecommendationOption[] {
   const side = state.round.side.value!;
   const inventory = state.player.inventory.value!;
@@ -936,10 +1000,10 @@ function postPistolWinOptions(
     rejectedItems: [],
   };
   const make = (plan: PurchasePlan, prefix: string, s: RecommendationOption['adviceStrength']) =>
-    buildOption(state, 'FULL', plan, guidance, s, money, [reason], prefix);
+    buildOption(state, 'FULL', plan, guidance, s, money, rules, [reason], prefix);
 
   if (retained) {
-    const plan = planLoadout(side, inventory, money, {
+    const plan = planLoadout(side, inventory, money, rules, {
       preferVesthelm: true,
       requireArmor: false,
     });
@@ -951,7 +1015,7 @@ function postPistolWinOptions(
     [rifleFor(side), 'post-pistol-rifle'],
     [smgFor(side), 'post-pistol-smg'],
   ] as const) {
-    const plan = planLoadout(side, inventory, money, {
+    const plan = planLoadout(side, inventory, money, rules, {
       preferVesthelm: true,
       targetPrimary: primary,
     });
@@ -992,15 +1056,16 @@ function deduplicateOptions(options: readonly RecommendationOption[]): Recommend
 function normalRoundOptions(
   state: PolicyV3State,
   affordability: FutureAffordabilitySet,
+  rules: EconomyRules,
 ): RecommendationOption[] {
   const side = state.round.side.value!;
   const inventory = state.player.inventory.value!;
   const money = state.player.money.value!;
 
   // Intent 1: Current-round priority via the single unified loadout planner.
-  const currentPlan = planLoadout(side, inventory, money);
+  const currentPlan = planLoadout(side, inventory, money, rules);
   if (currentPlan) {
-    const loadout = resultingLoadout(inventory, currentPlan.purchases);
+    const loadout = resultingLoadout(inventory, currentPlan.purchases, rules);
     if (isCompleteLoadout(side, loadout, inventory)) {
       return [
         buildOption(
@@ -1010,6 +1075,7 @@ function normalRoundOptions(
           { layer: 'ADVICE', kind: 'COMPLETE_CURRENT_BUY' },
           'SUPPORTED',
           money,
+          rules,
         ),
       ];
     }
@@ -1026,6 +1092,7 @@ function normalRoundOptions(
           { layer: 'ADVICE', kind: 'CURRENT_ROUND_PRIORITY' },
           'SUPPORTED',
           money,
+          rules,
         )
       : null;
 
@@ -1042,7 +1109,7 @@ function normalRoundOptions(
       .sort((a, b) => b.targetCash - a.targetCash);
 
     for (const boundary of reachable) {
-      const lightPlan = planLoadout(side, inventory, boundary.maxSpendNow, {
+      const lightPlan = planLoadout(side, inventory, boundary.maxSpendNow, rules, {
         requireArmor: false,
       });
       if (!lightPlan || lightPlan.totalCost <= 0 || lightPlan.totalCost > boundary.maxSpendNow) {
@@ -1060,6 +1127,7 @@ function normalRoundOptions(
           },
           'SUPPORTED',
           boundary.maxSpendNow,
+          rules,
           [
             {
               code: 'LIGHT_PROTECTS_NEXT_BUY',
@@ -1086,6 +1154,7 @@ function normalRoundOptions(
     state,
     affordability,
     nextFullReachable && !hasRifleForce ? 'SUPPORTED' : 'ALTERNATIVE',
+    rules,
   );
 
   // Preserve higher next-round capability: if PRESERVE secures RIFLE_ARMOR_BASIC_UTILITY
@@ -1130,8 +1199,11 @@ function normalRoundOptions(
 }
 
 /** Deterministic Policy V3 core. It never reads an opponent economy value. */
-export function recommendPolicyV3(state: PolicyV3State): PolicyV3Output {
-  const affordability = futureAffordability(state);
+export function recommendPolicyV3(
+  state: PolicyV3State,
+  rules: EconomyRules = DEFAULT_RULES,
+): PolicyV3Output {
+  const affordability = futureAffordability(state, rules);
   // lossIndex is intentionally NOT a blocker for current-round buy recommendations.
   const required = [
     state.round.side,
@@ -1182,10 +1254,10 @@ export function recommendPolicyV3(state: PolicyV3State): PolicyV3Output {
   if (context === 'POST_PISTOL') {
     const pistolOutcome = previousPistolOutcome(state, side);
     if (pistolOutcome === 'WIN') {
-      options = postPistolWinOptions(state, 'SUPPORTED');
+      options = postPistolWinOptions(state, 'SUPPORTED', rules);
     } else {
       const isCtLoss = pistolOutcome === 'LOSS' && side === 'CT';
-      const forcePlan = planLoadout(side, inventory, money);
+      const forcePlan = planLoadout(side, inventory, money, rules);
       const forceOpt =
         forcePlan && forcePlan.totalCost > 0
           ? buildOption(
@@ -1195,21 +1267,27 @@ export function recommendPolicyV3(state: PolicyV3State): PolicyV3Output {
               { layer: 'ADVICE', kind: 'CURRENT_ROUND_PRIORITY' },
               isCtLoss ? 'DOMINANT' : 'SUPPORTED',
               money,
+              rules,
             )
           : null;
-      const ecoOpt = preserveOption(state, affordability, isCtLoss ? 'ALTERNATIVE' : 'SUPPORTED');
+      const ecoOpt = preserveOption(
+        state,
+        affordability,
+        isCtLoss ? 'ALTERNATIVE' : 'SUPPORTED',
+        rules,
+      );
       options = isCtLoss
         ? [...(forceOpt ? [forceOpt] : []), ecoOpt]
         : [ecoOpt, ...(forceOpt ? [forceOpt] : [])];
     }
   } else {
-    options = normalRoundOptions(state, affordability);
+    options = normalRoundOptions(state, affordability, rules);
   }
 
   // AWP preference reuses the exact same unified loadout planner.
   const awpPlan =
     preference.source === 'USER_DECLARED' && preference.awpPriority !== 'NEUTRAL'
-      ? planLoadout(side, inventory, money, { wantAwp: true })
+      ? planLoadout(side, inventory, money, rules, { wantAwp: true })
       : null;
 
   if (awpPlan) {
@@ -1220,6 +1298,7 @@ export function recommendPolicyV3(state: PolicyV3State): PolicyV3Output {
       { layer: 'ADVICE', kind: 'CURRENT_ROUND_PRIORITY' },
       'DOMINANT',
       money,
+      rules,
     );
     options = deduplicateOptions([awpOpt, ...options.filter((opt) => opt.mode !== 'AWP_PATH')]);
   } else if (
@@ -1228,14 +1307,14 @@ export function recommendPolicyV3(state: PolicyV3State): PolicyV3Output {
     economyResetReason(state) === null &&
     known(state.player.lossIndex)
   ) {
-    const awpWithArmorCost = price(DEFAULT_RULES, 'awp') + price(DEFAULT_RULES, 'kevlar');
+    const awpWithArmorCost = price(rules, 'awp') + price(rules, 'kevlar');
     const noSpend = projectNextRoundMoney({
       money,
       spendNow: 0,
       side,
       lossStreak: state.player.lossIndex.value,
       kills: [],
-      rules: DEFAULT_RULES,
+      rules,
     });
     if (noSpend.loss >= awpWithArmorCost) {
       const awpReason: PolicyReason = {
@@ -1248,7 +1327,10 @@ export function recommendPolicyV3(state: PolicyV3State): PolicyV3Output {
           opt.mode === 'PRESERVE' ? { ...opt, reasons: [...opt.reasons, awpReason] } : opt,
         );
       } else {
-        options = [...options, preserveOption(state, affordability, 'ALTERNATIVE', [awpReason])];
+        options = [
+          ...options,
+          preserveOption(state, affordability, 'ALTERNATIVE', rules, [awpReason]),
+        ];
       }
     }
   }

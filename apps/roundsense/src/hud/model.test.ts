@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_RULES, type EconomyRules, recommendPolicyV3 } from '@roundsense/economy-advisor';
 import type { GsiPayload, GsiReceipt } from '@roundsense/gsi-protocol';
-import { DEFAULT_HUD_SETTINGS, HudRuntime } from './model.js';
+import { tick } from '../engine.js';
+import { PolicyStateTracker } from '../policy-state.js';
+import { DEFAULT_HUD_SETTINGS, HUD_STALE_AFTER_MS, HudRuntime } from './model.js';
 
 const SELF = '76561198000000001';
 function payload(over: Partial<GsiPayload> = {}): GsiPayload {
@@ -465,5 +468,60 @@ describe('live HUD semantics', () => {
     expect(runtime.snapshot(0n).money).toBe(4500);
     runtime.observe(receipt(second, 1, 100));
     expect(runtime.snapshot(100_000_000n).money).toBe(2200);
+  });
+
+  it('threads injected custom EconomyRules consistently across engine, policy-v3, and HudRuntime', () => {
+    // Raise AWP price from 4750 -> 5000 in the injected snapshot (AWP + kevlar = 5650)
+    const customRules: EconomyRules = {
+      ...DEFAULT_RULES,
+      snapshot: {
+        ...DEFAULT_RULES.snapshot,
+        items: {
+          ...DEFAULT_RULES.snapshot.items,
+          items: {
+            ...DEFAULT_RULES.snapshot.items.items,
+            weapon_awp: {
+              ...DEFAULT_RULES.snapshot.items.items.weapon_awp!,
+              price: 5000,
+            },
+          },
+        },
+      },
+    };
+
+    // lossIndex=1 => +$1900; money=3500 => lossNextMoney = $5400
+    // Under DEFAULT_RULES (5400), awpNextReady=true; under customRules (5650), awpNextReady=false
+    const frame = payload({
+      player: {
+        ...payload().player,
+        team: 'CT',
+        state: { money: 3500, armor: 0, helmet: false, defusekit: false },
+        weapons: {},
+      },
+    });
+
+    const engineTick = tick(frame, {
+      tracker: new PolicyStateTracker(),
+      seq: 0,
+      rules: customRules,
+    });
+    const directPolicy = recommendPolicyV3(
+      new PolicyStateTracker().observe(frame, 0, {
+        source: 'USER_DECLARED',
+        awpPriority: 'PREFER',
+      }),
+      customRules,
+    );
+    expect(engineTick?.policy.status).toBe('READY');
+    expect(directPolicy.status).toBe('READY');
+
+    const runtime = new HudRuntime(HUD_STALE_AFTER_MS, customRules);
+    runtime.updateSettings({ ...DEFAULT_HUD_SETTINGS, awpPriority: 'PREFER' });
+    runtime.observe(receipt(frame, 0, 0));
+    const snap = runtime.snapshot(0n);
+    const preserve = snap.options.find((o) => o.mode === 'PRESERVE');
+    expect(preserve?.lossNextMoney).toBe(5400);
+    expect(preserve?.awpNextReady).toBe(false);
+    expect(snap.options.map((o) => o.id)).toEqual(directPolicy.options.map((o) => o.id));
   });
 });

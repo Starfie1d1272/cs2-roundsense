@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { recommendPolicyV3 } from '@roundsense/economy-advisor';
 import type { GsiPayload } from '@roundsense/gsi-protocol';
 import { PolicyStateTracker } from './policy-state.js';
 
@@ -47,6 +48,46 @@ describe('PolicyStateTracker integrity', () => {
     expect(tracker.observe(payload(1, 'freezetime', 'de_nuke'), 4).history.integrity).toBe(
       'COLD_START',
     );
+  });
+
+  it('recovers round history after PARTIAL when a full round is observed and resolves c=2/3 WIN trajectory', () => {
+    const tracker = new PolicyStateTracker();
+    tracker.observe(payload(3, 'freezetime'), 1);
+    // Sequence gap sets integrity to PARTIAL
+    const afterGap = tracker.observe(payload(3, 'freezetime'), 3);
+    expect(afterGap.history.integrity).toBe('PARTIAL');
+
+    // Observe complete round 4 (rawRound 3 -> 4 at over) without gaps
+    tracker.observe(payload(3, 'live'), 4);
+    const overR4 = payload(4, 'over');
+    overR4.round = { phase: 'over', bomb: null, win_team: 'CT' };
+    tracker.observe(overR4, 5);
+
+    // Round 5 freezetime (rawRound 4) with T lossIndex=2 (prevLost=true since CT won R4)
+    const r5 = payload(4, 'freezetime');
+    r5.map!.team_t = { score: 1, consecutive_round_losses: 2 };
+    const stateR5 = tracker.observe(r5, 6);
+    expect(stateR5.history.integrity).toBe('PARTIAL');
+    expect(stateR5.history.previousRounds.at(-1)).toMatchObject({
+      roundNumber: 4,
+      winner: { status: 'OBSERVED', value: 'CT' },
+    });
+
+    const winScenario = recommendPolicyV3(stateR5).options[0]?.trajectory.find(
+      (s) => s.id === 'WIN',
+    );
+    expect(winScenario?.nextLossIndex).toMatchObject({ status: 'TRACKED', value: 0 });
+    expect(winScenario?.followingRound.money.status).toBe('TRACKED');
+  });
+
+  it('does not record terminal winner across a multi-round jump (rawCurrent > rawRound + 1)', () => {
+    const tracker = new PolicyStateTracker();
+    tracker.observe(payload(4, 'freezetime'), 1);
+    tracker.observe(payload(4, 'live'), 2);
+    const jumpedOver = payload(6, 'over');
+    jumpedOver.round = { phase: 'over', bomb: null, win_team: 'CT' };
+    const afterJump = tracker.observe(jumpedOver, 3);
+    expect(afterJump.history.previousRounds).toEqual([]);
   });
 });
 
