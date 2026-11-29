@@ -19,7 +19,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import JSZip from 'jszip';
 import { decodeDelta } from 'cs2-demo-format/parser';
-import { DEFAULT_RULES, killReward } from '@roundsense/economy-advisor';
+import { DEFAULT_RULES, killReward, lossBonus } from '@roundsense/economy-advisor';
 
 const RULES = DEFAULT_RULES;
 const WIN_ELIM = RULES.roundRewards.winByElimination;
@@ -31,12 +31,9 @@ const DEFUSE_PERSONAL = RULES.roundRewards.defuseBonusPlayer;
 const TK_PENALTY = RULES.roundRewards.tkPenalty;
 const BUYTIME_TICKS = 1280;
 
-// ── loss-state primitives (ported verbatim from loss-bonus-state.ts) ─────────
-const LOSS_BONUS_BASE = 1400;
-const LOSS_BONUS_INCREMENT = 500;
-const LOSS_BONUS_CAP = 3400;
-const CAP_COUNT = 4;
-const MP_STARTING_LOSSES = 1;
+// ── loss-state primitives (constants sourced from RULES.snapshot) ────────────
+const CAP_COUNT = RULES.roundRewards.lossBonusByStreak.length - 1;
+const MP_STARTING_LOSSES = RULES.startingLosses;
 
 function winTypeOf(round: { endReason: string }): 'elim' | 'bomb' | 'timeout' {
   if (round.endReason === 'time_ran_out') return 'timeout';
@@ -45,7 +42,7 @@ function winTypeOf(round: { endReason: string }): 'elim' | 'bomb' | 'timeout' {
 }
 
 function lossBonusPayout(count: number): number {
-  return Math.min(LOSS_BONUS_CAP, LOSS_BONUS_BASE + LOSS_BONUS_INCREMENT * count);
+  return lossBonus(RULES, count);
 }
 
 /** count-dep provisional win decrement: timeout −2 (unconditional); normal
@@ -104,7 +101,8 @@ interface RoundEventContext {
   myTeamKills: { tick: number; weapon: string }[];
 }
 
-const LOSS_PAYOUTS = new Set([1400, 1900, 2400, 2900, 3400]);
+const LOSS_PAYOUTS = new Set(RULES.roundRewards.lossBonusByStreak);
+const MIN_LOSS_PAYOUT = Math.min(...RULES.roundRewards.lossBonusByStreak);
 
 function inBuyWindow(midTick: number, ctx: RoundEventContext): boolean {
   if (midTick >= ctx.freezeEndTick && midTick < ctx.freezeEndTick + BUYTIME_TICKS) return true;
@@ -278,7 +276,7 @@ function classifyTransition(
         ruleSource: 'roundRewards.plantBonusT',
       };
     }
-    if (!won && ctx.isT && LOSS_PAYOUTS.has(d - PLANT_LOSS) && d - PLANT_LOSS >= 1400) {
+    if (!won && ctx.isT && LOSS_PAYOUTS.has(d - PLANT_LOSS)) {
       return {
         category: 'compound_exact',
         confidence: 'exact-settlement',
@@ -295,11 +293,7 @@ function classifyTransition(
           ruleSource: 'roundRewards.ctTeamKillReward (independent settlement)',
         };
       }
-      if (
-        !won &&
-        LOSS_PAYOUTS.has(d - CT_SHARED * ctx.tEliminated) &&
-        d - CT_SHARED * ctx.tEliminated >= 1400
-      ) {
+      if (!won && LOSS_PAYOUTS.has(d - CT_SHARED * ctx.tEliminated)) {
         return {
           category: 'compound_exact',
           confidence: 'exact-settlement',
@@ -310,11 +304,7 @@ function classifyTransition(
           ruleSource: 'loss payout + ctTeamKillReward×tElim',
         };
       }
-      if (
-        !won &&
-        LOSS_PAYOUTS.has(d - PLANT_LOSS - CT_SHARED * ctx.tEliminated) &&
-        d - PLANT_LOSS - CT_SHARED * ctx.tEliminated >= 1400
-      ) {
+      if (!won && LOSS_PAYOUTS.has(d - PLANT_LOSS - CT_SHARED * ctx.tEliminated)) {
         return {
           category: 'compound_exact',
           confidence: 'exact-settlement',
@@ -623,7 +613,7 @@ function analyze(pkg: Pkg, s: Stats): void {
       // below modeled, the ledger difference is invalid (income truncated by
       // the cap) — exclude from the L1 denominator (verbatim from the
       // verified validator)
-      if (cur.startMoney >= 16000 && income < modeled) {
+      if (cur.startMoney >= RULES.maxMoney && income < modeled) {
         s.cappedExcluded++;
         continue;
       }
@@ -681,7 +671,7 @@ function analyze(pkg: Pkg, s: Stats): void {
           if (d > maxJump) maxJump = d;
         }
         s.tSurvivor.checked++;
-        if (maxJump >= 1400) s.tSurvivor.violations++;
+        if (maxJump >= MIN_LOSS_PAYOUT) s.tSurvivor.violations++;
       }
     }
   }
@@ -908,6 +898,9 @@ function l4FlagFor(
 }
 
 function report(s: Stats): void {
+  console.log(
+    `assumedSnapshot=${RULES.snapshotRevision} (historical build not in ZIP; realtime-fallback)`,
+  );
   console.log(`matches=${s.matches} samples=${s.samples}`);
   console.log(
     `L1 summary-ledger diff=0: ${s.exact}/${s.samples} (${s.samples ? ((100 * s.exact) / s.samples).toFixed(1) : '0'}%) [capped excluded=${s.cappedExcluded} contaminated=${s.contaminated}]`,

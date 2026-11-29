@@ -2,15 +2,6 @@ import { weaponIdToItem, type InventoryState } from '@roundsense/economy-advisor
 import type { GsiPayload } from '@roundsense/gsi-protocol';
 import type { ItemId } from '@roundsense/shared-types';
 
-const GSI_NON_WEAPON: Record<string, ItemId> = {
-  weapon_smokegrenade: 'smoke',
-  weapon_flashbang: 'flash',
-  weapon_hegrenade: 'he',
-  weapon_molotov: 'molotov',
-  weapon_incgrenade: 'incendiary',
-  weapon_decoy: 'decoy',
-};
-
 const GSI_NAME_ALIASES: Record<string, ItemId> = { weapon_m4a4: 'm4a4' };
 const PRIMARY_TYPE_HINTS = ['Rifle', 'Submachine Gun', 'Shotgun', 'Machine Gun', 'SniperRifle'];
 
@@ -36,7 +27,7 @@ export function inventoryFrom(payload: GsiPayload): InventoryState | undefined {
   for (const weapon of Object.values(weapons)) {
     const name = weapon?.name;
     if (!name) continue;
-    const item = GSI_NON_WEAPON[name] ?? GSI_NAME_ALIASES[name] ?? weaponIdToItem(name);
+    const item = GSI_NAME_ALIASES[name] ?? weaponIdToItem(name);
     if (!item) continue;
     if (['smoke', 'flash', 'he', 'molotov', 'incendiary', 'decoy'].includes(item)) {
       const quantity =
