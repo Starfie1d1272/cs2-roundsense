@@ -13,6 +13,7 @@ import {
   discoverCs2,
   inspectGsiConfig,
   installGsiConfig,
+  rebuildGsiManifest,
   restoreGsiConfig,
   type Cs2Install,
   type DiscoverCs2Options,
@@ -238,7 +239,13 @@ export async function startHudService(options: HudServiceOptions) {
       port: resolvedGsiPort(),
       backupDir,
     });
-    const canRestore = await canRestoreGsiConfig({ cfgDirectory, backupDir });
+    let canRestore = await canRestoreGsiConfig({ cfgDirectory, backupDir });
+    if (inspection.status === 'READY' && backupDir && !canRestore) {
+      await rebuildGsiManifest(cfgDirectory, backupDir).catch((err) => {
+        console.warn('[hud-onboarding] failed to rebuild backup manifest:', err);
+      });
+      canRestore = await canRestoreGsiConfig({ cfgDirectory, backupDir });
+    }
     return {
       platform: options.onboarding?.discoverOptions?.platform ?? process.platform,
       discoveryStatus: 'FOUND',
@@ -372,7 +379,9 @@ export async function startHudService(options: HudServiceOptions) {
         }
         if (requestedInstallPath && before.installPath) {
           preferredInstallPath = before.installPath;
-          await options.onboarding?.savePreferredInstallPath?.(before.installPath);
+          await options.onboarding?.savePreferredInstallPath?.(before.installPath).catch((err) => {
+            console.warn('[hud-onboarding] failed to persist preferred install path:', err);
+          });
         }
         if (path === '/gsi/install') {
           const result = await installGsiConfig({

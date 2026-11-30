@@ -534,4 +534,12 @@ describe('GSI config inspection, install, backup, and restore', () => {
     expect((await inspectGsiConfig(options)).status).toBe('READY');
     expect((await installGsiConfig(options)).changed).toBe(false);
   });
+  it('does not back up an older RoundSense cfg with a BOM and leading whitespace', async () => {
+    const root = await makeTempDir();
+    const { cfgDirectory } = await createFakeCs2Install(join(root, 'CS2'));
+    const backupDir = join(root, 'backups');
+    await writeFile(join(cfgDirectory, gsiCfgFileName()), '\ufeff  \n"RoundSense old" {}');
+    await installGsiConfig({ cfgDirectory, token: 'tok', backupDir });
+    expect((await readdir(backupDir)).some((name) => name.endsWith('.original.cfg'))).toBe(false);
+  });
 });

@@ -594,6 +594,19 @@ async function writeManifest(backupDir: string, manifest: BackupManifest): Promi
   await rename(temp, target);
 }
 
+export async function rebuildGsiManifest(cfgDirectory: string, backupDir: string): Promise<void> {
+  const cfgPath = join(cfgDirectory, gsiCfgFileName());
+  const backupFileName = `${pathHashFor(cfgPath)}.original.cfg`;
+  const hasOriginal = await isFile(join(backupDir, backupFileName));
+  await writeManifest(backupDir, {
+    cfgPath,
+    installedSha256: sha256(await readFile(cfgPath)),
+    hadPreviousFile: hasOriginal,
+    backupFileName: hasOriginal ? backupFileName : undefined,
+    createdAt: new Date().toISOString(),
+  });
+}
+
 export async function inspectGsiConfig(options: GsiConfigOptions): Promise<GsiConfigInspection> {
   const path = join(options.cfgDirectory, gsiCfgFileName());
   if (!(await isDirectory(options.cfgDirectory))) {
@@ -684,7 +697,10 @@ export async function installGsiConfig(
     ) {
       const current = await readFile(path, 'utf8');
       if (
-        !current.startsWith('"RoundSense') &&
+        !current
+          .replace(/^\ufeff/, '')
+          .trimStart()
+          .startsWith('"RoundSense') &&
         normalizeGsiCfgWhitespace(current) !== normalizeGsiCfgWhitespace(expected)
       ) {
         await mkdir(options.backupDir, { recursive: true, mode: 0o700 });
