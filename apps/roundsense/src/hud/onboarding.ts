@@ -170,15 +170,175 @@ async function isFile(path: string): Promise<boolean> {
   }
 }
 
-function unescapeVdfPath(value: string): string {
-  return value.replace(/\\\\/g, '\\').replace(/\\\//g, '/');
+export type VdfValue = string | VdfObject;
+export interface VdfObject {
+  [key: string]: VdfValue;
 }
 
-/** Extracts only VDF string values needed for Steam discovery. */
-export function vdfValues(input: string, key: string): string[] {
-  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const pattern = new RegExp(`"${escaped}"\\s+"([^"]+)"`, 'gi');
-  return [...input.matchAll(pattern)].map((match) => unescapeVdfPath(match[1]!));
+/** Parses Valve KeyValues (VDF/ACF) into nested objects, handling quotes, escapes, and comments. */
+export function parseVdf(input: string): VdfObject | null {
+  let i = 0;
+  const len = input.length;
+
+  const skipWsAndComments = () => {
+    while (i < len) {
+      const ch = input[i]!;
+      if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n' || ch === '\ufeff') {
+        i++;
+      } else if (ch === '/' && input[i + 1] === '/') {
+        i += 2;
+        while (i < len && input[i] !== '\n') i++;
+      } else {
+        break;
+      }
+    }
+  };
+
+  const readToken = (): string | null => {
+    skipWsAndComments();
+    if (i >= len) return null;
+    const ch = input[i]!;
+    if (ch === '{' || ch === '}') return null;
+    if (ch === '"') {
+      i++;
+      let out = '';
+      while (i < len) {
+        const c = input[i++]!;
+        if (c === '"') return out;
+        if (c === '\\') {
+          if (i >= len) throw new Error('Unterminated escape in VDF');
+          const esc = input[i++]!;
+          out +=
+            esc === 'n'
+              ? '\n'
+              : esc === 't'
+                ? '\t'
+                : esc === 'r'
+                  ? '\r'
+                  : ['\\', '"', '/'].includes(esc)
+                    ? esc
+                    : `\\${esc}`;
+        } else {
+          out += c;
+        }
+      }
+      throw new Error('Unterminated string in VDF');
+    }
+    let out = '';
+    while (i < len) {
+      const c = input[i]!;
+      if (
+        c === ' ' ||
+        c === '\t' ||
+        c === '\r' ||
+        c === '\n' ||
+        c === '{' ||
+        c === '}' ||
+        c === '"' ||
+        (c === '/' && input[i + 1] === '/')
+      ) {
+        break;
+      }
+      out += c;
+      i++;
+    }
+    return out;
+  };
+
+  const parseBlock = (expectClose: boolean): VdfObject => {
+    const obj: VdfObject = Object.create(null);
+    while (true) {
+      skipWsAndComments();
+      if (i >= len) {
+        if (expectClose) throw new Error('Unexpected end of VDF block');
+        return obj;
+      }
+      if (input[i] === '}') {
+        if (!expectClose) throw new Error('Unexpected closing brace in VDF');
+        i++;
+        return obj;
+      }
+      const key = readToken();
+      if (key === null) throw new Error('Expected key in VDF');
+      skipWsAndComments();
+      if (i < len && input[i] === '{') {
+        i++;
+        obj[key] = parseBlock(true);
+      } else {
+        const val = readToken();
+        if (val === null) throw new Error(`Expected value for key "${key}"`);
+        obj[key] = val;
+      }
+    }
+  };
+
+  try {
+    return parseBlock(false);
+  } catch {
+    return null;
+  }
+}
+
+function vdfField(obj: VdfObject, key: string): VdfValue | undefined {
+  if (key in obj) return obj[key];
+  const lower = key.toLowerCase();
+  for (const [k, v] of Object.entries(obj)) {
+    if (k.toLowerCase() === lower) return v;
+  }
+  return undefined;
+}
+
+function extractLibraryPaths(vdfText: string, warnings: string[], sourceName: string): string[] {
+  const root = parseVdf(vdfText);
+  if (!root) {
+    warnings.push(`${sourceName}: malformed VDF`);
+    return [];
+  }
+  const folders = vdfField(root, 'libraryfolders');
+  if (!folders || typeof folders !== 'object') return [];
+  const paths: string[] = [];
+  for (const [key, value] of Object.entries(folders)) {
+    if (typeof value === 'object' && value !== null) {
+      const p = vdfField(value, 'path');
+      if (typeof p === 'string' && p.trim()) paths.push(p.trim());
+    } else if (typeof value === 'string' && /^\d+$/.test(key) && value.trim()) {
+      paths.push(value.trim());
+    }
+  }
+  return paths;
+}
+
+function extractManifestInstallDir(
+  acfText: string,
+  warnings: string[],
+  sourceName: string,
+): string | null {
+  const root = parseVdf(acfText);
+  if (!root) {
+    warnings.push(`${sourceName}: malformed ACF`);
+    return null;
+  }
+  const appState = vdfField(root, 'AppState');
+  if (!appState || typeof appState !== 'object') {
+    warnings.push(`${sourceName}: missing AppState`);
+    return null;
+  }
+  const appId = vdfField(appState, 'appid');
+  if (typeof appId !== 'string' || appId.trim() !== CS2_APP_ID) {
+    warnings.push(`${sourceName}: unexpected appid`);
+    return null;
+  }
+  const installDir = vdfField(appState, 'installdir');
+  if (
+    typeof installDir !== 'string' ||
+    !installDir.trim() ||
+    installDir.includes('..') ||
+    installDir.includes('/') ||
+    installDir.includes('\\')
+  ) {
+    return null;
+  }
+  return installDir.trim();
 }
 
 export async function readWindowsRegistry(
@@ -236,7 +396,8 @@ export async function discoverCs2(options: DiscoverCs2Options = {}): Promise<Cs2
     for (let depth = 0; depth < 5; depth++) {
       checked.push(cursor);
       const found = await validateInstall(cursor, 'PREFERRED');
-      if (found) return { status: 'FOUND', install: found, checked, warnings };
+      if (found)
+        return { status: 'FOUND', install: found, checked: uniquePaths(checked), warnings };
       const parent = dirname(cursor);
       if (parent === cursor) break;
       cursor = parent;
@@ -245,6 +406,19 @@ export async function discoverCs2(options: DiscoverCs2Options = {}): Promise<Cs2
       return { status: 'NOT_FOUND', checked: uniquePaths(checked), warnings };
     }
   }
+
+  const candidates = new Map<string, Cs2Install>();
+  const recordCandidate = (install: Cs2Install | null) => {
+    if (!install) return;
+    const key = normalizedPathKey(install.installPath);
+    const existing = candidates.get(key);
+    if (
+      !existing ||
+      (existing.source === 'STEAM_FALLBACK' && install.source !== 'STEAM_FALLBACK')
+    ) {
+      candidates.set(key, install);
+    }
+  };
 
   const appRegistryKeys = [
     `HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Steam App ${CS2_APP_ID}`,
@@ -255,8 +429,7 @@ export async function discoverCs2(options: DiscoverCs2Options = {}): Promise<Cs2
     if (!candidate) continue;
     const path = normalize(resolve(candidate));
     checked.push(path);
-    const found = await validateInstall(path, 'APP_REGISTRY');
-    if (found) return { status: 'FOUND', install: found, checked, warnings };
+    recordCandidate(await validateInstall(path, 'APP_REGISTRY'));
   }
 
   const steamRegistryRoots = await Promise.all([
@@ -271,37 +444,54 @@ export async function discoverCs2(options: DiscoverCs2Options = {}): Promise<Cs2
   ]);
 
   for (const steamRoot of steamRoots) {
-    const libraryVdf = await readTextIfPresent(
+    const vdfCandidates = [
       join(steamRoot, 'steamapps', 'libraryfolders.vdf'),
-      warnings,
-    );
-    const libraries = uniquePaths([
-      steamRoot,
-      ...(libraryVdf ? vdfValues(libraryVdf, 'path') : []),
-    ]);
+      join(steamRoot, 'config', 'libraryfolders.vdf'),
+    ];
+    const vdfLibraryPaths: string[] = [];
+    for (const vdfPath of vdfCandidates) {
+      const vdfText = await readTextIfPresent(vdfPath, warnings);
+      if (vdfText)
+        vdfLibraryPaths.push(...extractLibraryPaths(vdfText, warnings, basename(vdfPath)));
+    }
+    const libraries = uniquePaths([steamRoot, ...vdfLibraryPaths]);
     for (const library of libraries) {
       const common = join(library, 'steamapps', 'common');
-      const manifest = await readTextIfPresent(
-        join(library, 'steamapps', `appmanifest_${CS2_APP_ID}.acf`),
-        warnings,
-      );
-      const installDirs = manifest ? vdfValues(manifest, 'installdir') : [];
-      for (const installDir of installDirs) {
+      const acfName = `appmanifest_${CS2_APP_ID}.acf`;
+      const manifest = await readTextIfPresent(join(library, 'steamapps', acfName), warnings);
+      const installDir = manifest ? extractManifestInstallDir(manifest, warnings, acfName) : null;
+      if (installDir) {
         const candidate = normalize(join(common, installDir));
         checked.push(candidate);
-        const found = await validateInstall(candidate, 'STEAM_MANIFEST');
-        if (found) return { status: 'FOUND', install: found, checked, warnings };
+        recordCandidate(await validateInstall(candidate, 'STEAM_MANIFEST'));
       }
       for (const fallback of INSTALL_DIRECTORY_FALLBACKS) {
         const candidate = normalize(join(common, fallback));
         checked.push(candidate);
-        const found = await validateInstall(candidate, 'STEAM_FALLBACK');
-        if (found) return { status: 'FOUND', install: found, checked, warnings };
+        recordCandidate(await validateInstall(candidate, 'STEAM_FALLBACK'));
       }
     }
   }
 
-  return { status: 'NOT_FOUND', checked: uniquePaths(checked), warnings };
+  const foundInstalls = [...candidates.values()];
+  const checkedPaths = uniquePaths(checked);
+  if (foundInstalls.length === 1) {
+    return { status: 'FOUND', install: foundInstalls[0]!, checked: checkedPaths, warnings };
+  }
+  if (foundInstalls.length > 1) {
+    const authoritative = foundInstalls.filter((item) => item.source !== 'STEAM_FALLBACK');
+    if (authoritative.length === 1) {
+      return { status: 'FOUND', install: authoritative[0]!, checked: checkedPaths, warnings };
+    }
+    const ambiguous = authoritative.length > 0 ? authoritative : foundInstalls;
+    warnings.push(
+      `Multiple CS2 installations found (${ambiguous
+        .map((item) => item.installPath)
+        .join(', ')}); select the active installation path.`,
+    );
+  }
+
+  return { status: 'NOT_FOUND', checked: checkedPaths, warnings };
 }
 
 function sha256(value: string | Buffer): string {
@@ -381,15 +571,15 @@ function manifestFileNameFor(cfgPath: string): string {
 async function readManifest(backupDir?: string, cfgPath?: string): Promise<BackupManifest | null> {
   if (!backupDir || !cfgPath) return null;
   try {
-    const raw = await readFile(join(backupDir, manifestFileNameFor(cfgPath)), 'utf8');
-    const parsed = JSON.parse(raw) as Partial<BackupManifest>;
+    const parsed = JSON.parse(
+      await readFile(join(backupDir, manifestFileNameFor(cfgPath)), 'utf8'),
+    ) as Partial<BackupManifest>;
     if (
       typeof parsed.cfgPath !== 'string' ||
       typeof parsed.installedSha256 !== 'string' ||
       typeof parsed.hadPreviousFile !== 'boolean'
-    ) {
+    )
       return null;
-    }
     return parsed as BackupManifest;
   } catch {
     return null;
@@ -402,6 +592,19 @@ async function writeManifest(backupDir: string, manifest: BackupManifest): Promi
   const temp = `${target}.tmp`;
   await writeFile(temp, JSON.stringify(manifest, null, 2), { mode: 0o600 });
   await rename(temp, target);
+}
+
+export async function rebuildGsiManifest(cfgDirectory: string, backupDir: string): Promise<void> {
+  const cfgPath = join(cfgDirectory, gsiCfgFileName());
+  const backupFileName = `${pathHashFor(cfgPath)}.original.cfg`;
+  const hasOriginal = await isFile(join(backupDir, backupFileName));
+  await writeManifest(backupDir, {
+    cfgPath,
+    installedSha256: sha256(await readFile(cfgPath)),
+    hadPreviousFile: hasOriginal,
+    backupFileName: hasOriginal ? backupFileName : undefined,
+    createdAt: new Date().toISOString(),
+  });
 }
 
 export async function inspectGsiConfig(options: GsiConfigOptions): Promise<GsiConfigInspection> {
@@ -470,80 +673,61 @@ export async function installGsiConfig(
 ): Promise<GsiInstallResult> {
   await access(options.cfgDirectory, fsConstants.W_OK);
   const inspection = await inspectGsiConfig(options);
-  if (inspection.status === 'READY') {
-    return {
-      status: 'READY',
-      path: inspection.path,
-      changed: false,
-      sha256: inspection.expectedSha256,
-    };
-  }
   if (inspection.status === 'NOT_FOUND' || inspection.status === 'ERROR') {
     throw new Error(inspection.reason);
   }
 
-  const expected = renderHudGsiCfg(options);
-  const expectedSha256 = sha256(expected);
-  const path = inspection.path;
   const now = options.now?.() ?? new Date();
   const stamp = now.toISOString().replace(/[:.]/g, '-');
   const suffix = options.tempSuffix?.() ?? randomBytes(6).toString('hex');
-  const temporary = join(dirname(path), `.${gsiCfgFileName()}.${suffix}.tmp`);
+  const path = inspection.path;
+  const existingManifest = await readManifest(options.backupDir, path);
+  const expected = renderHudGsiCfg(options);
+  const expectedSha256 = sha256(expected);
   let backupPath: string | undefined;
 
-  const existingManifest = await readManifest(options.backupDir, path);
-  const pathKey = normalizedPathKey(path);
-  let nextManifest: BackupManifest | null = null;
-
-  if (options.backupDir) {
-    await mkdir(options.backupDir, { recursive: true, mode: 0o700 });
-    const hasOriginalBackup =
-      existingManifest !== null &&
-      normalizedPathKey(existingManifest.cfgPath) === pathKey &&
-      (existingManifest.hadPreviousFile
-        ? Boolean(
-            existingManifest.backupFileName &&
-            (await isFile(join(options.backupDir, existingManifest.backupFileName))),
-          )
-        : true);
-
-    const hash = pathHashFor(path);
-    if (hasOriginalBackup && existingManifest) {
-      if (inspection.reason === 'CONTENT_MISMATCH') {
-        const preRepair = join(options.backupDir, `${hash}.pre-repair.cfg`);
-        await copyFile(path, preRepair);
+  if (options.backupDir && (inspection.status !== 'READY' || !existingManifest)) {
+    const backupFileName = `${pathHashFor(path)}.original.cfg`;
+    const originalPath = join(options.backupDir, backupFileName);
+    let hasOriginal = await isFile(originalPath);
+    if (
+      !hasOriginal &&
+      inspection.status === 'NEEDS_INSTALL' &&
+      inspection.reason === 'CONTENT_MISMATCH'
+    ) {
+      const current = await readFile(path, 'utf8');
+      if (
+        !current
+          .replace(/^\ufeff/, '')
+          .trimStart()
+          .startsWith('"RoundSense') &&
+        normalizeGsiCfgWhitespace(current) !== normalizeGsiCfgWhitespace(expected)
+      ) {
+        await mkdir(options.backupDir, { recursive: true, mode: 0o700 });
+        await copyFile(path, originalPath, fsConstants.COPYFILE_EXCL);
+        hasOriginal = true;
       }
-      backupPath = existingManifest.backupFileName
-        ? join(options.backupDir, existingManifest.backupFileName)
-        : undefined;
-      nextManifest = { ...existingManifest, cfgPath: path, installedSha256: expectedSha256 };
-    } else if (inspection.reason === 'CONTENT_MISMATCH') {
-      const backupFileName = `${hash}.original.cfg`;
-      backupPath = join(options.backupDir, backupFileName);
-      await copyFile(path, backupPath);
-      nextManifest = {
-        cfgPath: path,
-        installedSha256: expectedSha256,
-        hadPreviousFile: true,
-        backupFileName,
-        createdAt: now.toISOString(),
-      };
-    } else {
-      nextManifest = {
-        cfgPath: path,
-        installedSha256: expectedSha256,
-        hadPreviousFile: false,
-        createdAt: now.toISOString(),
-      };
     }
-  } else if (inspection.reason === 'CONTENT_MISMATCH') {
-    backupPath = `${path}.backup-${stamp}`;
-    await copyFile(path, backupPath, fsConstants.COPYFILE_EXCL);
+    if (hasOriginal) backupPath = originalPath;
+    const installedSha256 =
+      inspection.status === 'READY' ? sha256(await readFile(path)) : expectedSha256;
+    await writeManifest(options.backupDir, {
+      cfgPath: path,
+      installedSha256,
+      hadPreviousFile: hasOriginal,
+      backupFileName: hasOriginal ? backupFileName : undefined,
+      createdAt: existingManifest?.createdAt ?? now.toISOString(),
+    }).catch((error) => console.warn('[hud-onboarding] failed to write backup manifest:', error));
   }
 
-  // Persist backup metadata before mutating the game's cfg so recovery info is never lost.
-  if (options.backupDir && nextManifest) {
-    await writeManifest(options.backupDir, nextManifest);
+  if (inspection.status === 'READY') {
+    return { status: 'READY', path, changed: false, sha256: inspection.expectedSha256 };
+  }
+
+  const temporary = join(dirname(path), `.${gsiCfgFileName()}.${suffix}.tmp`);
+  if (!options.backupDir && inspection.reason === 'CONTENT_MISMATCH') {
+    backupPath = `${path}.backup-${stamp}`;
+    await copyFile(path, backupPath, fsConstants.COPYFILE_EXCL);
   }
 
   try {
