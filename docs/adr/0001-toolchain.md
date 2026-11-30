@@ -34,6 +34,6 @@
   - CS2 窗口候选在现有进程身份、可见性、最小化、前台窗口判断之外补充 `GW_OWNER` 与 `WS_EX_TOOLWINDOW` 过滤。
   - Steam 发现改用无新增依赖的递归 KeyValues 解析（嵌套对象、引号、转义、注释、格式错误），同时读取 `steamapps/libraryfolders.vdf` 与旧版 `config/libraryfolders.vdf`，结构化校验 `appmanifest_730.acf` 的 AppID 与 `installdir`，并验证实际 `cs2.exe` 与 CFG 目录。
   - 安装路径优先级为「有效已保存路径 → 唯一自动发现结果」；保存路径失效时自动重新发现并回写配置，候选路径规范化去重，仅在多个有效安装无法区分时返回 `NOT_FOUND` 走既有手动选择界面。
-  - 单个损坏或不可读的 VDF/ACF 只影响对应候选；备份 manifest 损坏时保留 `.corrupt-*` 副本与既有 `.original.cfg`，自动重建可信记录并继续修复；已有 CFG 来源无法确认时先保存为 `.pre-repair.cfg`，恢复所有权以可信备份记录为准，绝不把当前生成配置冒充历史原件。
+  - 单个损坏或不可读的 VDF/ACF 只影响对应候选；备份 manifest 缺失或损坏时根据磁盘 CFG 与既有 `.original.cfg` 重建记录并继续修复；已有原始备份不覆盖，RoundSense 生成的配置不作为原件备份。
 - 不采用：公共 Rust desktop crate；多安装/旧路径失效即报错阻断；写前写后多次哈希校验；manifest 损坏永久拒绝修复；WebView2 崩溃重建状态机或 Sidecar UUID 握手；隐藏态 WebView2 优化（留待性能证据触发）。
 - 后果：Rust 宿主（不含单测）仍约 950 行；GSI 协议与 CFG 生成接口不变，未与 Track 3a 迁移耦合；行为契约由 `apps/roundsense/PRODUCT.md` 与同目录单测承载，仓库暂无 `docs/current` 基线文档，故不新增基线快照。
