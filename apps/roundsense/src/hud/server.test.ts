@@ -334,6 +334,130 @@ describe('HUD real HTTP pipeline', () => {
     }
   });
 
+  it('serializes status repair with concurrent status requests and an ongoing install', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'roundsense-hud-serial-'));
+    let releaseSave!: () => void;
+    let saveStarted!: () => void;
+    const saving = new Promise<void>((resolve) => {
+      saveStarted = resolve;
+    });
+    const blocked = new Promise<void>((resolve) => {
+      releaseSave = resolve;
+    });
+    try {
+      const cs2Root = join(root, 'CS2');
+      const cfgDirectory = join(cs2Root, CS2_CFG_RELATIVE);
+      const backupDir = join(root, 'backups');
+      await mkdir(cfgDirectory, { recursive: true });
+      await mkdir(join(cs2Root, 'game', 'bin', 'win64'), { recursive: true });
+      await writeFile(join(cs2Root, CS2_EXECUTABLE_RELATIVE), 'stub');
+      const s = await startHudService({
+        token: 'tok',
+        gsiPort: 0,
+        webPort: 0,
+        onboarding: {
+          backupDir,
+          preferredInstallPath: cs2Root,
+          savePreferredInstallPath: async () => {
+            saveStarted();
+            await blocked;
+          },
+          discoverOptions: { env: {}, registry: async () => undefined },
+        },
+      });
+      services.push(s);
+      await installGsiConfig({ cfgDirectory, token: 'tok', port: s.gsiPort, backupDir });
+      const manifestPath = join(
+        backupDir,
+        (await readdir(backupDir)).find((name) => name.endsWith('.json'))!,
+      );
+      await writeFile(manifestPath, '{broken');
+      const base = `http://127.0.0.1:${s.webPort}`;
+      const post = fetch(base + '/gsi/install', {
+        method: 'POST',
+        headers: { Origin: base, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ installPath: cs2Root }),
+      });
+      await saving;
+      await writeFile(manifestPath, '{broken');
+      const responses = await Promise.all(
+        Array.from({ length: 8 }, () => fetch(base + '/gsi/status')),
+      );
+      expect(responses.every((response) => response.status === 200)).toBe(true);
+      expect(await readFile(manifestPath, 'utf8')).toBe('{broken');
+      releaseSave();
+      expect((await post).status).toBe(200);
+      await writeFile(manifestPath, '{broken');
+      const concurrent = await Promise.all(
+        Array.from({ length: 8 }, () => fetch(base + '/gsi/status')),
+      );
+      expect(concurrent.every((response) => response.status === 200)).toBe(true);
+      expect(await (await fetch(base + '/gsi/status')).json()).toMatchObject({
+        cfgStatus: 'READY',
+        canRestore: true,
+      });
+      expect(JSON.parse(await readFile(manifestPath, 'utf8'))).toMatchObject({
+        hadPreviousFile: false,
+      });
+      expect((await readdir(backupDir)).some((name) => name.endsWith('.tmp'))).toBe(false);
+    } finally {
+      releaseSave();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('does not register the restored user cfg as a product config', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'roundsense-hud-restore-ready-'));
+    try {
+      const cs2Root = join(root, 'CS2');
+      const cfgDirectory = join(cs2Root, CS2_CFG_RELATIVE);
+      const backupDir = join(root, 'backups');
+      await mkdir(cfgDirectory, { recursive: true });
+      await mkdir(join(cs2Root, 'game', 'bin', 'win64'), { recursive: true });
+      await writeFile(join(cs2Root, CS2_EXECUTABLE_RELATIVE), 'stub');
+      const s = await startHudService({
+        token: 'tok',
+        gsiPort: 0,
+        webPort: 0,
+        onboarding: {
+          backupDir,
+          preferredInstallPath: cs2Root,
+          discoverOptions: { env: {}, registry: async () => undefined },
+        },
+      });
+      services.push(s);
+      const cfgPath = join(cfgDirectory, gsiCfgFileName());
+      await writeFile(cfgPath, '"Original" {}');
+      const installed = await installGsiConfig({
+        cfgDirectory,
+        token: 'tok',
+        port: s.gsiPort,
+        backupDir,
+      });
+      const original = '"Original" {}';
+      expect(installed.backupPath).toBeDefined();
+      const base = `http://127.0.0.1:${s.webPort}`;
+      const response = await fetch(base + '/gsi/restore', {
+        method: 'POST',
+        headers: { Origin: base, 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        restore: { status: 'RESTORED', mode: 'FROM_BACKUP' },
+        status: { cfgStatus: 'NEEDS_INSTALL', canRestore: false },
+      });
+      expect(await readFile(cfgPath, 'utf8')).toBe(original);
+      expect(await (await fetch(base + '/gsi/status')).json()).toMatchObject({
+        cfgStatus: 'NEEDS_INSTALL',
+        canRestore: false,
+      });
+      expect((await readdir(backupDir)).filter((name) => name.endsWith('.json'))).toHaveLength(0);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('installs and restores a manually selected path when saving the preference fails', async () => {
     const root = await mkdtemp(join(tmpdir(), 'roundsense-hud-manual-'));
     try {

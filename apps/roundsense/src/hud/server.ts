@@ -198,7 +198,10 @@ export async function startHudService(options: HudServiceOptions) {
   const resolvedGsiPort = () =>
     (gsi.server.address() as { port: number } | null)?.port ?? options.gsiPort ?? 3001;
 
-  const computeGsiStatus = async (overrideInstallPath?: string): Promise<GsiOnboardingStatus> => {
+  const computeGsiStatus = async (
+    overrideInstallPath?: string,
+    healManifest = false,
+  ): Promise<GsiOnboardingStatus> => {
     const discovery = await discoverCs2({
       ...options.onboarding?.discoverOptions,
       preferredInstallPath: overrideInstallPath ?? preferredInstallPath,
@@ -240,7 +243,7 @@ export async function startHudService(options: HudServiceOptions) {
       backupDir,
     });
     let canRestore = await canRestoreGsiConfig({ cfgDirectory, backupDir });
-    if (inspection.status === 'READY' && backupDir && !canRestore) {
+    if (healManifest && inspection.status === 'READY' && backupDir && !canRestore) {
       await rebuildGsiManifest(cfgDirectory, backupDir).catch((err) => {
         console.warn('[hud-onboarding] failed to rebuild backup manifest:', err);
       });
@@ -342,8 +345,14 @@ export async function startHudService(options: HudServiceOptions) {
       return;
     }
     if (request.method === 'GET' && path === '/gsi/status') {
-      const status = await computeGsiStatus();
-      response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(status));
+      const healManifest = !gsiMutationBusy;
+      if (healManifest) gsiMutationBusy = true;
+      try {
+        const status = await computeGsiStatus(undefined, healManifest);
+        response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(status));
+      } finally {
+        if (healManifest) gsiMutationBusy = false;
+      }
       return;
     }
     if (request.method === 'POST' && (path === '/gsi/install' || path === '/gsi/restore')) {
@@ -370,7 +379,7 @@ export async function startHudService(options: HudServiceOptions) {
           response.writeHead(400).end();
           return;
         }
-        const before = await computeGsiStatus(requestedInstallPath);
+        const before = await computeGsiStatus(requestedInstallPath, true);
         if (before.discoveryStatus !== 'FOUND' || !before.cfgDirectory) {
           response
             .writeHead(404, { 'content-type': 'application/json' })
