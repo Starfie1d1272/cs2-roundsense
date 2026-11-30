@@ -6,11 +6,21 @@
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-11-30
+
 ### 修复
 
+- **经济预测**：修正获胜回合后的连败计数变化，使后续败局奖励和经济预测符合游戏规则。
+- **GSI 兼容性**：兼容旧版配置文件的缩进；避免观战队友时混入其装备，并在新回合或玩家身份变化时清理上回合装备记录；改进未知炸弹状态的识别。
 - **桌面壳可靠性**：HUD 窗口几何调整失败后会自动重试，不再永久错位；显隐改用无激活的 `SetWindowPos`，混合 DPI 下按物理像素对齐，并过滤 CS2 的弹窗与工具窗口，减少抢焦点和错位风险。
 - **Steam 自动发现**：改用结构化 KeyValues 解析，兼容新旧 `libraryfolders.vdf` 与 `appmanifest_730.acf`；已保存路径失效时自动重新发现并回写，单个损坏文件不再中断其他 Steam 库。
 - **配置自愈**：备份清单缺失或损坏时根据磁盘配置与既有原始备份重建记录，不会把当前生成的配置冒充历史原件。
+
+### 调整
+
+- 游戏数据与 GSI 协议迁移至 `@cs2-toolkit/game-data` 和 `@cs2-toolkit/gsi` 公共包，统一经济规则数据来源。
+- GSI 录制器在写入失败或队列溢出时报告失败，避免将不完整录制视为成功。
+- 中英文 README 新增 Major 经济机制可视化，展示手枪局后购买、头盔、道具和加时赛经济数据。
 
 ## [0.1.1] - 2026-11-28
 
@@ -33,6 +43,7 @@
 - **一键安装 CS2 GSI 配置**：自动发现 Steam / CS2 目录，备份原有配置并写入本地只读 GSI 配置（`127.0.0.1:3001`）。
 - **Windows 便携桌面包**：基于 Tauri v2 的单实例桌面宿主，内置 Node Sidecar，支持系统托盘驻留、鼠标穿透叠层及退出时自动回收后台进程。
 
-[Unreleased]: https://github.com/Starfie1d1272/cs2-roundsense/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/Starfie1d1272/cs2-roundsense/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/Starfie1d1272/cs2-roundsense/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/Starfie1d1272/cs2-roundsense/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/Starfie1d1272/cs2-roundsense/releases/tag/v0.1.0
