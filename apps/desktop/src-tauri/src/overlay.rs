@@ -119,6 +119,7 @@ where
     if *last_geometry == Some(geometry) {
         return true;
     }
+    *last_geometry = None;
     let (x, y, width, height) = geometry;
     if width <= 0 || height <= 0 {
         return false;
@@ -131,11 +132,11 @@ where
     }
 }
 
-fn sync_visibility<F>(shown: &mut bool, target_visible: bool, mut apply: F)
+fn sync_visibility<F>(shown: &mut bool, target_visible: bool, positioned: bool, mut apply: F)
 where
     F: FnMut(bool) -> bool,
 {
-    if *shown != target_visible && apply(target_visible) {
+    if *shown != target_visible && (!target_visible || positioned) && apply(target_visible) {
         *shown = target_visible;
     }
 }
@@ -313,7 +314,7 @@ pub fn spawn_tracker(handle: AppHandle) {
             });
             // Skip Win32 foreground/process queries completely when HUD is hidden.
             let Some(request) = visible_request else {
-                sync_visibility(&mut shown, false, |v| set_overlay_visible(&window, v));
+                sync_visibility(&mut shown, false, true, |v| set_overlay_visible(&window, v));
                 continue;
             };
             if let Some((game, dpi)) = foreground_cs2() {
@@ -321,13 +322,16 @@ pub fn spawn_tracker(handle: AppHandle) {
                     lease.viewport = Some((game, dpi));
                 }
                 let geometry = overlay_geometry(game, dpi, &request);
-                apply_geometry_if_needed(&mut last_geometry, geometry, |x, y, w, h| {
-                    window.set_position(PhysicalPosition::new(x, y))?;
-                    window.set_size(PhysicalSize::new(w, h))
+                let positioned =
+                    apply_geometry_if_needed(&mut last_geometry, geometry, |x, y, w, h| {
+                        window.set_position(PhysicalPosition::new(x, y))?;
+                        window.set_size(PhysicalSize::new(w, h))
+                    });
+                sync_visibility(&mut shown, true, positioned, |v| {
+                    set_overlay_visible(&window, v)
                 });
-                sync_visibility(&mut shown, true, |v| set_overlay_visible(&window, v));
             } else {
-                sync_visibility(&mut shown, false, |v| set_overlay_visible(&window, v));
+                sync_visibility(&mut shown, false, true, |v| set_overlay_visible(&window, v));
             }
         }
     });
@@ -366,33 +370,50 @@ mod tests {
     }
 
     #[test]
+    fn failed_geometry_invalidates_cache_and_blocks_first_show() {
+        let old = (1, 2, 100, 100);
+        let target = (3, 4, 200, 200);
+        let mut last = Some(old);
+        let mut shown = false;
+        let positioned = apply_geometry_if_needed(&mut last, target, |_, _, _, _| {
+            // Position succeeded, size failed.
+            Err::<(), _>("set_size failed")
+        });
+        assert_eq!(last, None);
+        sync_visibility(&mut shown, true, positioned, |_| panic!("must not show"));
+        assert!(!shown);
+        let retried = apply_geometry_if_needed(&mut last, old, |_, _, _, _| Ok::<(), ()>(()));
+        assert!(retried);
+    }
+
+    #[test]
     fn updates_visibility_only_when_native_toggle_succeeds() {
         let mut shown = false;
         let mut calls = 0;
 
         // Already hidden: the tracker must not issue a redundant native hide.
-        sync_visibility(&mut shown, false, |_| {
+        sync_visibility(&mut shown, false, true, |_| {
             calls += 1;
             true
         });
         assert_eq!(calls, 0);
 
-        sync_visibility(&mut shown, true, |_| {
+        sync_visibility(&mut shown, true, true, |_| {
             calls += 1;
             false
         });
         assert!(!shown);
 
-        sync_visibility(&mut shown, true, |_| {
+        sync_visibility(&mut shown, true, true, |_| {
             calls += 1;
             true
         });
         assert!(shown);
 
-        sync_visibility(&mut shown, false, |_| false);
+        sync_visibility(&mut shown, false, true, |_| false);
         assert!(shown);
 
-        sync_visibility(&mut shown, false, |_| true);
+        sync_visibility(&mut shown, false, true, |_| true);
         assert!(!shown);
         assert_eq!(calls, 2);
     }

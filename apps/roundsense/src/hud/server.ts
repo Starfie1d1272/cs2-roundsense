@@ -226,7 +226,9 @@ export async function startHudService(options: HudServiceOptions) {
       discovery.install.source !== 'PREFERRED'
     ) {
       preferredInstallPath = discovery.install.installPath;
-      await options.onboarding?.savePreferredInstallPath?.(discovery.install.installPath);
+      await options.onboarding?.savePreferredInstallPath?.(preferredInstallPath).catch((err) => {
+        console.warn('[hud-onboarding] failed to persist preferred install path:', err);
+      });
     }
     const cfgDirectory = discovery.install.cfgDirectory;
     const backupDir = options.onboarding?.backupDir;

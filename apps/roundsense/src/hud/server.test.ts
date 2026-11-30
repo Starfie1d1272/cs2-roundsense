@@ -242,6 +242,7 @@ describe('HUD real HTTP pipeline', () => {
           preferredInstallPath: join(root, 'MovedAway'),
           savePreferredInstallPath: async (installPath) => {
             saved.push(installPath);
+            throw new Error('disk unavailable');
           },
           discoverOptions: { env: {}, registry: async () => undefined, extraSteamRoots: [steam] },
         },
@@ -249,7 +250,10 @@ describe('HUD real HTTP pipeline', () => {
       services.push(s);
       const base = `http://127.0.0.1:${s.webPort}`;
       const readStatus = async () =>
-        (await fetch(base + '/gsi/status').then((res) => res.json())) as {
+        (await fetch(base + '/gsi/status').then((res) => {
+          expect(res.status).toBe(200);
+          return res.json();
+        })) as {
           discoveryStatus: string;
           installPath: string | null;
           installSource: string | null;

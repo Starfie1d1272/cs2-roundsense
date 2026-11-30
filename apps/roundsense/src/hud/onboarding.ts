@@ -208,7 +208,16 @@ export function parseVdf(input: string): VdfObject | null {
         if (c === '\\') {
           if (i >= len) throw new Error('Unterminated escape in VDF');
           const esc = input[i++]!;
-          out += esc === 'n' ? '\n' : esc === 't' ? '\t' : esc === 'r' ? '\r' : esc;
+          out +=
+            esc === 'n'
+              ? '\n'
+              : esc === 't'
+                ? '\t'
+                : esc === 'r'
+                  ? '\r'
+                  : ['\\', '"', '/'].includes(esc)
+                    ? esc
+                    : `\\${esc}`;
         } else {
           out += c;
         }
@@ -398,18 +407,15 @@ export async function discoverCs2(options: DiscoverCs2Options = {}): Promise<Cs2
     }
   }
 
-  const sourceRank: Record<Cs2Install['source'], number> = {
-    PREFERRED: 4,
-    APP_REGISTRY: 3,
-    STEAM_MANIFEST: 2,
-    STEAM_FALLBACK: 1,
-  };
   const candidates = new Map<string, Cs2Install>();
   const recordCandidate = (install: Cs2Install | null) => {
     if (!install) return;
     const key = normalizedPathKey(install.installPath);
     const existing = candidates.get(key);
-    if (!existing || sourceRank[install.source] > sourceRank[existing.source]) {
+    if (
+      !existing ||
+      (existing.source === 'STEAM_FALLBACK' && install.source !== 'STEAM_FALLBACK')
+    ) {
       candidates.set(key, install);
     }
   };
@@ -562,60 +568,21 @@ function manifestFileNameFor(cfgPath: string): string {
   return `${BACKUP_MANIFEST_PREFIX}.${pathHashFor(cfgPath)}.json`;
 }
 
-type ManifestReadResult =
-  | { status: 'MISSING' }
-  | { status: 'CORRUPT'; manifestPath: string }
-  | { status: 'VALID'; manifest: BackupManifest };
-
-async function readManifestState(
-  backupDir?: string,
-  cfgPath?: string,
-): Promise<ManifestReadResult> {
-  if (!backupDir || !cfgPath) return { status: 'MISSING' };
-  const manifestPath = join(backupDir, manifestFileNameFor(cfgPath));
-  let raw: string;
+async function readManifest(backupDir?: string, cfgPath?: string): Promise<BackupManifest | null> {
+  if (!backupDir || !cfgPath) return null;
   try {
-    raw = await readFile(manifestPath, 'utf8');
-  } catch (error) {
-    if (isMissing(error)) return { status: 'MISSING' };
-    return { status: 'CORRUPT', manifestPath };
-  }
-  try {
-    const parsed = JSON.parse(raw) as Partial<BackupManifest>;
+    const parsed = JSON.parse(
+      await readFile(join(backupDir, manifestFileNameFor(cfgPath)), 'utf8'),
+    ) as Partial<BackupManifest>;
     if (
       typeof parsed.cfgPath !== 'string' ||
       typeof parsed.installedSha256 !== 'string' ||
       typeof parsed.hadPreviousFile !== 'boolean'
-    ) {
-      return { status: 'CORRUPT', manifestPath };
-    }
-    return { status: 'VALID', manifest: parsed as BackupManifest };
+    )
+      return null;
+    return parsed as BackupManifest;
   } catch {
-    return { status: 'CORRUPT', manifestPath };
-  }
-}
-
-async function readManifest(backupDir?: string, cfgPath?: string): Promise<BackupManifest | null> {
-  const state = await readManifestState(backupDir, cfgPath);
-  return state.status === 'VALID' ? state.manifest : null;
-}
-
-/** Keeps an unparseable manifest on disk before it is replaced by a rebuilt record. */
-async function preserveCorruptManifest(
-  manifestPath: string,
-  stamp: string,
-  suffix: string,
-): Promise<void> {
-  for (let attempt = 0; attempt < 5; attempt++) {
-    const name = `${manifestPath}.corrupt-${stamp}-${suffix}${attempt ? `-${attempt}` : ''}`;
-    try {
-      await copyFile(manifestPath, name, fsConstants.COPYFILE_EXCL);
-      return;
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code === 'ENOENT') return;
-      if (code !== 'EEXIST') throw error;
-    }
+    return null;
   }
 }
 
@@ -625,30 +592,6 @@ async function writeManifest(backupDir: string, manifest: BackupManifest): Promi
   const temp = `${target}.tmp`;
   await writeFile(temp, JSON.stringify(manifest, null, 2), { mode: 0o600 });
   await rename(temp, target);
-}
-
-/**
- * Rebuilds a trusted manifest from the current cfg hash plus any backup that
- * already exists on disk. Current generated content is never promoted to an
- * "original", so restore ownership stays traceable to recorded backups.
- */
-async function rebuildManifest(
-  backupDir: string,
-  cfgPath: string,
-  installedSha256: string,
-  createdAt: string,
-): Promise<BackupManifest> {
-  const originalName = `${pathHashFor(cfgPath)}.original.cfg`;
-  const hasOriginal = await isFile(join(backupDir, originalName));
-  const manifest: BackupManifest = {
-    cfgPath,
-    installedSha256,
-    hadPreviousFile: hasOriginal,
-    backupFileName: hasOriginal ? originalName : undefined,
-    createdAt,
-  };
-  await writeManifest(backupDir, manifest);
-  return manifest;
 }
 
 export async function inspectGsiConfig(options: GsiConfigOptions): Promise<GsiConfigInspection> {
@@ -725,96 +668,50 @@ export async function installGsiConfig(
   const stamp = now.toISOString().replace(/[:.]/g, '-');
   const suffix = options.tempSuffix?.() ?? randomBytes(6).toString('hex');
   const path = inspection.path;
-  const manifestState = await readManifestState(options.backupDir, path);
-
-  if (inspection.status === 'READY') {
-    if (options.backupDir && manifestState.status === 'CORRUPT') {
-      await preserveCorruptManifest(manifestState.manifestPath, stamp, suffix);
-      await rebuildManifest(options.backupDir, path, inspection.expectedSha256, now.toISOString());
-    }
-    return {
-      status: 'READY',
-      path: inspection.path,
-      changed: false,
-      sha256: inspection.expectedSha256,
-    };
-  }
-
+  const existingManifest = await readManifest(options.backupDir, path);
   const expected = renderHudGsiCfg(options);
   const expectedSha256 = sha256(expected);
-  const temporary = join(dirname(path), `.${gsiCfgFileName()}.${suffix}.tmp`);
   let backupPath: string | undefined;
 
-  const existingManifest = manifestState.status === 'VALID' ? manifestState.manifest : null;
-  const pathKey = normalizedPathKey(path);
-  let nextManifest: BackupManifest | null = null;
-
-  if (options.backupDir) {
-    await mkdir(options.backupDir, { recursive: true, mode: 0o700 });
-    const hash = pathHashFor(path);
-    if (manifestState.status === 'CORRUPT') {
-      await preserveCorruptManifest(manifestState.manifestPath, stamp, suffix);
-      if (inspection.reason === 'CONTENT_MISMATCH') {
-        await copyFile(path, join(options.backupDir, `${hash}.pre-repair.cfg`));
-      }
-      nextManifest = await rebuildManifest(
-        options.backupDir,
-        path,
-        expectedSha256,
-        now.toISOString(),
-      );
-      backupPath =
-        nextManifest.hadPreviousFile && nextManifest.backupFileName
-          ? join(options.backupDir, nextManifest.backupFileName)
-          : undefined;
-    } else {
-      const hasOriginalBackup =
-        existingManifest !== null &&
-        normalizedPathKey(existingManifest.cfgPath) === pathKey &&
-        (existingManifest.hadPreviousFile
-          ? Boolean(
-              existingManifest.backupFileName &&
-              (await isFile(join(options.backupDir, existingManifest.backupFileName))),
-            )
-          : true);
-
-      if (hasOriginalBackup && existingManifest) {
-        if (inspection.reason === 'CONTENT_MISMATCH') {
-          const preRepair = join(options.backupDir, `${hash}.pre-repair.cfg`);
-          await copyFile(path, preRepair);
-        }
-        backupPath = existingManifest.backupFileName
-          ? join(options.backupDir, existingManifest.backupFileName)
-          : undefined;
-        nextManifest = { ...existingManifest, cfgPath: path, installedSha256: expectedSha256 };
-      } else if (inspection.reason === 'CONTENT_MISMATCH') {
-        const backupFileName = `${hash}.original.cfg`;
-        backupPath = join(options.backupDir, backupFileName);
-        await copyFile(path, backupPath);
-        nextManifest = {
-          cfgPath: path,
-          installedSha256: expectedSha256,
-          hadPreviousFile: true,
-          backupFileName,
-          createdAt: now.toISOString(),
-        };
-      } else {
-        nextManifest = {
-          cfgPath: path,
-          installedSha256: expectedSha256,
-          hadPreviousFile: false,
-          createdAt: now.toISOString(),
-        };
+  if (options.backupDir && (inspection.status !== 'READY' || !existingManifest)) {
+    const backupFileName = `${pathHashFor(path)}.original.cfg`;
+    const originalPath = join(options.backupDir, backupFileName);
+    let hasOriginal = await isFile(originalPath);
+    if (
+      !hasOriginal &&
+      inspection.status === 'NEEDS_INSTALL' &&
+      inspection.reason === 'CONTENT_MISMATCH'
+    ) {
+      const current = await readFile(path, 'utf8');
+      if (
+        !current.startsWith('"RoundSense') &&
+        normalizeGsiCfgWhitespace(current) !== normalizeGsiCfgWhitespace(expected)
+      ) {
+        await mkdir(options.backupDir, { recursive: true, mode: 0o700 });
+        await copyFile(path, originalPath, fsConstants.COPYFILE_EXCL);
+        hasOriginal = true;
       }
     }
-  } else if (inspection.reason === 'CONTENT_MISMATCH') {
-    backupPath = `${path}.backup-${stamp}`;
-    await copyFile(path, backupPath, fsConstants.COPYFILE_EXCL);
+    if (hasOriginal) backupPath = originalPath;
+    const installedSha256 =
+      inspection.status === 'READY' ? sha256(await readFile(path)) : expectedSha256;
+    await writeManifest(options.backupDir, {
+      cfgPath: path,
+      installedSha256,
+      hadPreviousFile: hasOriginal,
+      backupFileName: hasOriginal ? backupFileName : undefined,
+      createdAt: existingManifest?.createdAt ?? now.toISOString(),
+    }).catch((error) => console.warn('[hud-onboarding] failed to write backup manifest:', error));
   }
 
-  // Persist backup metadata before mutating the game's cfg so recovery info is never lost.
-  if (options.backupDir && nextManifest) {
-    await writeManifest(options.backupDir, nextManifest);
+  if (inspection.status === 'READY') {
+    return { status: 'READY', path, changed: false, sha256: inspection.expectedSha256 };
+  }
+
+  const temporary = join(dirname(path), `.${gsiCfgFileName()}.${suffix}.tmp`);
+  if (!options.backupDir && inspection.reason === 'CONTENT_MISMATCH') {
+    backupPath = `${path}.backup-${stamp}`;
+    await copyFile(path, backupPath, fsConstants.COPYFILE_EXCL);
   }
 
   try {

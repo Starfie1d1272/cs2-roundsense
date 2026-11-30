@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -238,6 +239,7 @@ describe('CS2 Steam discovery', () => {
         '0': { path: 'C:\\Steam\\Main', apps: { '730': '123' } },
       },
     });
+    expect(parseVdf(String.raw`"path" "C:\Games\Odd"`)).toEqual({ path: String.raw`C:\Games\Odd` });
     expect(parseVdf('"unclosed { "a" "b"')).toBeNull();
     expect(parseVdf('"a" { "b" "c" ')).toBeNull();
   });
@@ -375,7 +377,7 @@ describe('GSI config inspection, install, backup, and restore', () => {
     const originalEntries = allBackups.filter((f) => f.endsWith('.original.cfg'));
     const preRepairEntries = allBackups.filter((f) => f.endsWith('.pre-repair.cfg'));
     expect(originalEntries).toHaveLength(1);
-    expect(preRepairEntries).toHaveLength(1);
+    expect(preRepairEntries).toHaveLength(0);
 
     const restored = await restoreGsiConfig({ cfgDirectory, backupDir });
     expect(restored).toEqual({ status: 'RESTORED', path: cfgPath, mode: 'FROM_BACKUP' });
@@ -421,7 +423,7 @@ describe('GSI config inspection, install, backup, and restore', () => {
     expect(await readFile(cfgPath, 'utf8')).toBe('"Original" {}\n');
   });
 
-  it('heals corrupted manifest while preserving corrupt copy, original backup, and pre-repair cfg', async () => {
+  it('heals corrupted manifest while preserving the original backup', async () => {
     const root = await makeTempDir();
     const { cfgDirectory } = await createFakeCs2Install(join(root, 'CS2'));
     const backupDir = join(root, 'backups');
@@ -444,9 +446,9 @@ describe('GSI config inspection, install, backup, and restore', () => {
     // Reinstalling/repairing heals manifest without overwriting .original.cfg
     await installGsiConfig({ cfgDirectory, token: 'tok-2', port: 3001, backupDir });
     const files = await readdir(backupDir);
-    expect(files.some((f) => f.includes('.corrupt-'))).toBe(true);
+    expect(files.some((f) => f.includes('.corrupt-'))).toBe(false);
     expect(files.filter((f) => f.endsWith('.original.cfg'))).toHaveLength(1);
-    expect(files.filter((f) => f.endsWith('.pre-repair.cfg'))).toHaveLength(1);
+    expect(files.filter((f) => f.endsWith('.pre-repair.cfg'))).toHaveLength(0);
 
     const restored = await restoreGsiConfig({ cfgDirectory, backupDir });
     expect(restored).toEqual({ status: 'RESTORED', path: cfgPath, mode: 'FROM_BACKUP' });
@@ -467,7 +469,7 @@ describe('GSI config inspection, install, backup, and restore', () => {
     const same = await installGsiConfig({ cfgDirectory, token: 'tok-1', port: 3001, backupDir });
     expect(same.changed).toBe(false);
     expect(await canRestoreGsiConfig({ cfgDirectory, backupDir })).toBe(true);
-    expect((await readdir(backupDir)).some((f) => f.includes('.corrupt-'))).toBe(true);
+    expect((await readdir(backupDir)).some((f) => f.includes('.corrupt-'))).toBe(false);
 
     const restored = await restoreGsiConfig({ cfgDirectory, backupDir });
     expect(restored).toEqual({ status: 'RESTORED', path: cfgPath, mode: 'FROM_BACKUP' });
@@ -486,11 +488,50 @@ describe('GSI config inspection, install, backup, and restore', () => {
 
     await installGsiConfig({ cfgDirectory, token: 'tok-2', port: 3001, backupDir });
     const files = await readdir(backupDir);
-    expect(files.some((f) => f.includes('.corrupt-'))).toBe(true);
+    expect(files.some((f) => f.includes('.corrupt-'))).toBe(false);
     expect(files.some((f) => f.endsWith('.original.cfg'))).toBe(false);
-    expect(files.some((f) => f.endsWith('.pre-repair.cfg'))).toBe(true);
+    expect(files.some((f) => f.endsWith('.pre-repair.cfg'))).toBe(false);
 
     const restored = await restoreGsiConfig({ cfgDirectory, backupDir });
     expect(restored).toEqual({ status: 'RESTORED', path: cfgPath, mode: 'REMOVED' });
+  });
+  it('rebuilds missing metadata without overwriting an existing original', async () => {
+    const root = await makeTempDir();
+    const { cfgDirectory } = await createFakeCs2Install(join(root, 'CS2'));
+    const backupDir = join(root, 'backups');
+    const cfgPath = join(cfgDirectory, gsiCfgFileName());
+    await writeFile(cfgPath, '"Original" {}');
+    const first = await installGsiConfig({ cfgDirectory, token: 'old', backupDir });
+    const manifestName = (await readdir(backupDir)).find((f) => f.endsWith('.json'))!;
+    await rm(join(backupDir, manifestName));
+    await installGsiConfig({ cfgDirectory, token: 'new', backupDir });
+    expect(await readFile(first.backupPath!, 'utf8')).toBe('"Original" {}');
+    expect(await restoreGsiConfig({ cfgDirectory, backupDir })).toMatchObject({
+      mode: 'FROM_BACKUP',
+    });
+  });
+
+  it('rebuilds READY metadata with the actual cfg hash', async () => {
+    const root = await makeTempDir();
+    const { cfgDirectory } = await createFakeCs2Install(join(root, 'CS2'));
+    const backupDir = join(root, 'backups');
+    const cfgPath = join(cfgDirectory, gsiCfgFileName());
+    const actual = renderHudGsiCfg({ token: 'tok' }).replace(/\n/g, '\r\n');
+    await writeFile(cfgPath, actual);
+    expect((await installGsiConfig({ cfgDirectory, token: 'tok', backupDir })).changed).toBe(false);
+    const manifestName = (await readdir(backupDir)).find((f) => f.endsWith('.json'))!;
+    const manifest = JSON.parse(await readFile(join(backupDir, manifestName), 'utf8'));
+    expect(manifest.installedSha256).toBe(createHash('sha256').update(actual).digest('hex'));
+    expect(await restoreGsiConfig({ cfgDirectory, backupDir })).toMatchObject({ mode: 'REMOVED' });
+  });
+  it('installs and reports READY when manifest cannot be written', async () => {
+    const root = await makeTempDir();
+    const { cfgDirectory } = await createFakeCs2Install(join(root, 'CS2'));
+    const backupDir = join(root, 'not-a-directory');
+    await writeFile(backupDir, 'file');
+    const options = { cfgDirectory, token: 'tok', backupDir };
+    expect((await installGsiConfig(options)).changed).toBe(true);
+    expect((await inspectGsiConfig(options)).status).toBe('READY');
+    expect((await installGsiConfig(options)).changed).toBe(false);
   });
 });
