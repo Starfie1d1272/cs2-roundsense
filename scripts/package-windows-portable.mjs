@@ -1,5 +1,5 @@
-import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import { dirname, join, relative, resolve } from 'node:path';
+import { cp, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { delimiter, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import JSZip from 'jszip';
 
@@ -7,7 +7,57 @@ const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const distDir = resolve(rootDir, 'apps/desktop/dist');
 const sidecarSrc = resolve(distDir, 'sidecar');
 const hostExeSrc = resolve(rootDir, 'apps/desktop/src-tauri/target/release/roundsense-desktop.exe');
-const nodeExeSrc = process.env.ROUNDSENSE_NODE_EXE || process.execPath;
+
+async function findNodeLicense(nodePath) {
+  const candidates = [
+    resolve(dirname(nodePath), 'LICENSE'),
+    resolve(dirname(nodePath), '../LICENSE'),
+    resolve(dirname(nodePath), '../share/doc/node/LICENSE'),
+  ];
+  for (const candidate of candidates) {
+    try {
+      const s = await stat(candidate);
+      if (s.isFile()) return candidate;
+    } catch {
+      // try next candidate
+    }
+  }
+  return null;
+}
+
+async function resolveNodeExe() {
+  if (process.env.ROUNDSENSE_NODE_EXE) {
+    return process.env.ROUNDSENSE_NODE_EXE;
+  }
+  try {
+    const realExec = await realpath(process.execPath);
+    if (await findNodeLicense(realExec)) {
+      return realExec;
+    }
+  } catch {
+    // ignore
+  }
+  const pathDirs = (process.env.PATH || '').split(delimiter).filter(Boolean);
+  for (const dir of pathDirs) {
+    if (dir.includes('node_modules')) continue;
+    for (const name of ['node.exe', 'node']) {
+      const candidate = join(dir, name);
+      try {
+        const s = await stat(candidate);
+        if (!s.isFile()) continue;
+        const realCandidate = await realpath(candidate);
+        if (await findNodeLicense(realCandidate)) {
+          return realCandidate;
+        }
+      } catch {
+        // try next
+      }
+    }
+  }
+  return process.execPath;
+}
+
+const nodeExeSrc = await resolveNodeExe();
 
 const stageDir = resolve(distDir, 'RoundSense-win64');
 const zipOut = resolve(distDir, 'RoundSense-win64-portable.zip');
@@ -36,27 +86,11 @@ await cp(projectLicenseSrc, resolve(stageDir, 'LICENSE.txt'));
 await cp(sidecarSrc, resolve(stageDir, 'sidecar'), { recursive: true });
 await cp(nodeExeSrc, resolve(stageDir, 'sidecar/node.exe'));
 
-const nodeLicenseCandidates = [
-  resolve(dirname(nodeExeSrc), 'LICENSE'),
-  resolve(dirname(nodeExeSrc), '../LICENSE'),
-  resolve(dirname(nodeExeSrc), '../share/doc/node/LICENSE'),
-];
-let copiedNodeLicense = false;
-for (const candidate of nodeLicenseCandidates) {
-  try {
-    const s = await stat(candidate);
-    if (s.isFile()) {
-      await cp(candidate, resolve(stageDir, 'sidecar/NODE-LICENSE.txt'));
-      copiedNodeLicense = true;
-      break;
-    }
-  } catch {
-    // try next candidate
-  }
-}
-if (!copiedNodeLicense) {
+const nodeLicenseSrc = await findNodeLicense(nodeExeSrc);
+if (!nodeLicenseSrc) {
   throw new Error(`Missing Node.js LICENSE near ${nodeExeSrc}`);
 }
+await cp(nodeLicenseSrc, resolve(stageDir, 'sidecar/NODE-LICENSE.txt'));
 
 await writeFile(
   resolve(stageDir, 'THIRD-PARTY-NOTICES.txt'),
