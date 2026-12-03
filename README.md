@@ -143,7 +143,7 @@ RoundSense 只通过 Valve 官方本地 HTTP Game State Integration（`127.0.0.1
 ## 开发者指南
 
 ```bash
-# 安装依赖（Node >= 24.21, pnpm 12.9.1）
+# 安装依赖（Node 26.14.0, pnpm 12.25.1）
 pnpm install
 
 # 启动本地 HUD 服务（浏览器访问 http://127.0.0.1:3100/ 调试设置与预览）

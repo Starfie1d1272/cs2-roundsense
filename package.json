@@ -2,7 +2,7 @@
   "name": "cs2-roundsense",
   "version": "0.1.2",
   "private": true,
-  "packageManager": "pnpm@12.9.1",
+  "packageManager": "pnpm@12.25.1",
   "description": "RoundSense — read-only real-time decision-assist research for CS2: C4 time estimation and personal economy advisor",
   "license": "MIT",
   "type": "module",
@@ -28,7 +28,14 @@
     "vitest": "^5.1.2"
   },
   "engines": {
-    "node": ">=24.0.0",
-    "pnpm": "12.9.1"
+    "node": "26.x",
+    "pnpm": "12.25.1"
+  },
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": "26.x",
+      "onFail": "download"
+    }
   }
 }

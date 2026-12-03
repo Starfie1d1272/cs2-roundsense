@@ -143,7 +143,7 @@ By design: hiding 5 seconds after freeze time keeps your screen clear; pistol-ro
 ## Development
 
 ```bash
-# Install dependencies (Node >= 24.21, pnpm 12.9.1)
+# Install dependencies (Node 26.14.0, pnpm 12.25.1)
 pnpm install
 
 # Start local HUD server (open http://127.0.0.1:3100/ for settings & preview)
