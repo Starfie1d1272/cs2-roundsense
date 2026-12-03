@@ -21,7 +21,7 @@ await esbuild.build({
   outfile,
   bundle: true,
   platform: 'node',
-  target: 'node24',
+  target: 'node26',
   format: 'esm',
   sourcemap: false,
   minify: false,
