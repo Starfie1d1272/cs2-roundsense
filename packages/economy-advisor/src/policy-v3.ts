@@ -1255,8 +1255,8 @@ export function recommendPolicyV3(
     const pistolOutcome = previousPistolOutcome(state, side);
     if (pistolOutcome === 'WIN') {
       options = postPistolWinOptions(state, 'SUPPORTED', rules);
-    } else {
-      const isCtLoss = pistolOutcome === 'LOSS' && side === 'CT';
+    } else if (pistolOutcome === 'LOSS') {
+      const isCtLoss = side === 'CT';
       const forcePlan = planLoadout(side, inventory, money, rules);
       const forceOpt =
         forcePlan && forcePlan.totalCost > 0
@@ -1279,6 +1279,8 @@ export function recommendPolicyV3(
       options = isCtLoss
         ? [...(forceOpt ? [forceOpt] : []), ecoOpt]
         : [ecoOpt, ...(forceOpt ? [forceOpt] : [])];
+    } else {
+      options = normalRoundOptions(state, affordability, rules);
     }
   } else {
     options = normalRoundOptions(state, affordability, rules);

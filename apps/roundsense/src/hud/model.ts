@@ -209,6 +209,15 @@ function playerSide(payload: GsiPlayerPayload | undefined): HudSnapshot['side'] 
   return team === 'CT' || team === 'T' ? team : null;
 }
 
+function hasKnownPistolOutcome(state: PolicyV3State, round: number | null): boolean {
+  const pistolRound = round === 2 ? 1 : round === 14 ? 13 : undefined;
+  if (pistolRound === undefined) return false;
+  const winner = state.history.previousRounds.find(
+    (previous) => previous.roundNumber === pistolRound,
+  )?.winner;
+  return winner !== undefined && winner.status !== 'UNKNOWN' && winner.value !== undefined;
+}
+
 interface LockedOpening {
   key: string | null;
   receipt: HudObservationInput;
@@ -281,6 +290,21 @@ export class HudRuntime {
       phase === 'over'
     )
       this.advice = null;
+
+    if (
+      key !== null &&
+      this.advice?.key === key &&
+      !hasKnownPistolOutcome(this.advice.observed, this.round) &&
+      hasKnownPistolOutcome(state, this.round)
+    ) {
+      this.advice = {
+        ...this.advice,
+        receipt,
+        observed: state,
+        side,
+        content: this.buildAdvice(receipt, state, side),
+      };
+    }
 
     if (phase === 'live') {
       if (this.advice && this.advice.content.policyStatus !== 'INSUFFICIENT_STATE') {

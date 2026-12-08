@@ -341,7 +341,7 @@ describe('V3 engine integration', () => {
         .every((out) => out === null || out.policy.status === 'UNSUPPORTED_POLICY_EVIDENCE'),
     ).toBe(true);
     const out = outputs.at(-1);
-    expect(out?.policy.options.map((option) => option.mode)).toEqual(['PRESERVE', 'FORCE']);
+    expect(out?.policy.options.map((option) => option.mode)).toEqual(['FORCE', 'PRESERVE']);
     expect(out?.policy.defaultOptionId).toBeUndefined();
   });
 

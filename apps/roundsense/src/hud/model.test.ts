@@ -297,6 +297,46 @@ describe('live HUD semantics', () => {
     expect(runtime.snapshot(300_000_000n).options.some((o) => o.mode === 'FULL')).toBe(true);
   });
 
+  it.each([
+    { winningSide: 'CT', expectedModes: ['FULL'], loss: false },
+    { winningSide: 'T', expectedModes: ['FORCE', 'PRESERVE'], loss: true },
+  ] as const)(
+    'refreshes the R2 recommendation when the R1 $winningSide pistol result arrives',
+    ({ winningSide, expectedModes, loss }) => {
+      const opening = payload({
+        map: {
+          ...payload().map,
+          round: 1,
+          team_ct: { score: 0, consecutive_round_losses: 0 },
+          team_t: { score: 0, consecutive_round_losses: 0 },
+        },
+        player: {
+          ...payload().player,
+          team: 'CT',
+          state: { money: 6000, armor: 0, helmet: false, defusekit: false },
+        },
+      });
+      const runtime = new HudRuntime();
+      runtime.observe(receipt(opening, 0, 0));
+      const before = runtime.snapshot(0n);
+
+      const resolved = payload({
+        map: { ...opening.map, round_wins: { '1': `${winningSide}_win_elimination` } },
+      });
+      runtime.observe(receipt(resolved, 1, 100));
+      const after = runtime.snapshot(100_000_000n);
+
+      expect(before.round).toBe(2);
+      expect(after.round).toBe(2);
+      expect(after.options.map((option) => option.mode)).toEqual(expectedModes);
+      expect(after.options).not.toEqual(before.options);
+      expect(after.defaultOptionId !== null).toBe(loss);
+      if (loss) {
+        expect(after.options.find((option) => option.isDefault)?.mode).toBe('FORCE');
+      }
+    },
+  );
+
   it('labels projected buying power for the post-pistol rifle and SMG choices', () => {
     const runtime = new HudRuntime();
     const opening = payload();
@@ -327,8 +367,8 @@ describe('live HUD semantics', () => {
     const runtime = new HudRuntime();
     lifecycle(runtime, true);
     expect(runtime.snapshot(300_000_000n).options.map((o) => o.mode)).toEqual([
-      'PRESERVE',
       'FORCE',
+      'PRESERVE',
     ]);
   });
 
@@ -342,8 +382,8 @@ describe('live HUD semantics', () => {
       next.map!.round = 1;
       runtime.observe(receipt(next, 4, timeMs));
       expect(runtime.snapshot(BigInt(timeMs) * 1_000_000n).options.map((o) => o.mode)).toEqual([
-        'PRESERVE',
         'FORCE',
+        'PRESERVE',
       ]);
     },
   );

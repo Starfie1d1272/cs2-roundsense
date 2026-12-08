@@ -41,7 +41,14 @@ function state(over: Partial<PolicyV3State> = {}): PolicyV3State {
 
 describe('Policy V3 deterministic core', () => {
   it('keeps T post-pistol PRESERVE and FORCE multimodal', () => {
-    const out = recommendPolicyV3(state());
+    const current = state();
+    current.history = {
+      integrity: 'COMPLETE',
+      previousRounds: [
+        { roundNumber: 1, winner: observed('CT' as const), planted: observed(false) },
+      ],
+    };
+    const out = recommendPolicyV3(current);
     expect(out.status).toBe('READY');
     expect(out.options.map((option) => option.mode)).toEqual(['PRESERVE', 'FORCE']);
     expect(out.defaultOptionId).toBeUndefined();
@@ -293,7 +300,7 @@ describe('Policy V3 deterministic core', () => {
     expect(out.defaultOptionId).toBe(side === 'CT' ? out.options[0]?.id : undefined);
   });
 
-  it('keeps a non-dominant post-pistol fallback when the previous winner is UNKNOWN', () => {
+  it('uses ordinary economy options when the previous pistol winner is UNKNOWN', () => {
     const current = state();
     current.round.side = observed('CT');
     current.history = {
@@ -311,10 +318,19 @@ describe('Policy V3 deterministic core', () => {
         },
       ],
     };
-    const out = recommendPolicyV3(current);
-    expect(out.options.map((option) => option.mode)).toEqual(['PRESERVE', 'FORCE']);
-    expect(out.options.every((option) => option.adviceStrength !== 'DOMINANT')).toBe(true);
-    expect(out.defaultOptionId).toBeUndefined();
+    const ordinary = {
+      ...current,
+      round: { ...current.round, context: observed('NORMAL' as const) },
+    };
+    const compact = (output: ReturnType<typeof recommendPolicyV3>) =>
+      output.options.map((option) => ({
+        mode: option.mode,
+        adviceStrength: option.adviceStrength,
+        spendingGuidance: option.spendingGuidance,
+        purchases: option.purchases,
+      }));
+
+    expect(compact(recommendPolicyV3(current))).toEqual(compact(recommendPolicyV3(ordinary)));
   });
 
   it.each(['T', 'CT'] as const)('never emits armor-zero generic FORCE for %s', (side) => {
@@ -969,7 +985,7 @@ describe('Policy V3 deterministic core', () => {
     },
   );
 
-  it('keeps frozen post-pistol loser and unknown-history bundles canonical', () => {
+  it('keeps the frozen post-pistol loser bundle canonical and routes unknown history to normal economy', () => {
     const compact = (output: ReturnType<typeof recommendPolicyV3>) =>
       output.options.map((option) => ({
         id: option.id,
@@ -1019,29 +1035,11 @@ describe('Policy V3 deterministic core', () => {
         },
       ],
     };
-    expect(compact(recommendPolicyV3(unknown))).toEqual([
-      {
-        id: 'preserve-hold',
-        mode: 'PRESERVE',
-        adviceStrength: 'SUPPORTED',
-        bundleSpend: 0,
-        purchases: [],
-      },
-      {
-        id: 'force-m4a41-smoke1-incendiary1-he1-flash1-kevlar_helmet1',
-        mode: 'FORCE',
-        adviceStrength: 'SUPPORTED',
-        bundleSpend: 5200,
-        purchases: [
-          { item: 'm4a4', quantity: 1 },
-          { item: 'smoke', quantity: 1 },
-          { item: 'incendiary', quantity: 1 },
-          { item: 'he', quantity: 1 },
-          { item: 'flash', quantity: 1 },
-          { item: 'kevlar_helmet', quantity: 1 },
-        ],
-      },
-    ]);
+    const ordinary = {
+      ...unknown,
+      round: { ...unknown.round, context: observed('NORMAL' as const) },
+    };
+    expect(compact(recommendPolicyV3(unknown))).toEqual(compact(recommendPolicyV3(ordinary)));
   });
 
   it('does not fabricate boundary values when NORMAL own money is UNKNOWN', () => {
