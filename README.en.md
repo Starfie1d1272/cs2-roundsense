@@ -163,6 +163,8 @@ cargo build --release --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
 pnpm --filter @roundsense/desktop package:win
 ```
 
+RoundSense builds its versioned CS2 economy constants and zero-dependency GSI parser/receiver on [cs2-toolkit](https://github.com/Starfie1d1272/cs2-toolkit) (`@cs2-toolkit/game-data`, `@cs2-toolkit/gsi`).
+
 <details>
 <summary>Repository layout</summary>
 
