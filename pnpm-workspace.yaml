@@ -8,6 +8,8 @@ allowBuilds:
 
 minimumReleaseAge: 1440
 minimumReleaseAgeExcludePrune: true
+minimumReleaseAgeExclude:
+  - '@cs2-toolkit/*'
 trustPolicy: no-downgrade
 trustPolicyExcludePrune: true
 blockExoticSubdeps: true
