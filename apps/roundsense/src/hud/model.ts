@@ -209,13 +209,17 @@ function playerSide(payload: GsiPlayerPayload | undefined): HudSnapshot['side'] 
   return team === 'CT' || team === 'T' ? team : null;
 }
 
-function hasKnownPistolOutcome(state: PolicyV3State, round: number | null): boolean {
+function knownPistolWinner(state: PolicyV3State, round: number | null): 'CT' | 'T' | null {
   const pistolRound = round === 2 ? 1 : round === 14 ? 13 : undefined;
-  if (pistolRound === undefined) return false;
+  if (pistolRound === undefined) return null;
   const winner = state.history.previousRounds.find(
     (previous) => previous.roundNumber === pistolRound,
   )?.winner;
-  return winner !== undefined && winner.status !== 'UNKNOWN' && winner.value !== undefined;
+  return winner !== undefined &&
+    winner.status !== 'UNKNOWN' &&
+    (winner.value === 'CT' || winner.value === 'T')
+    ? winner.value
+    : null;
 }
 
 interface LockedOpening {
@@ -291,18 +295,19 @@ export class HudRuntime {
     )
       this.advice = null;
 
+    const nextPistolWinner = knownPistolWinner(state, this.round);
     if (
       key !== null &&
       this.advice?.key === key &&
-      !hasKnownPistolOutcome(this.advice.observed, this.round) &&
-      hasKnownPistolOutcome(state, this.round)
+      this.advice.content.policyStatus !== 'INSUFFICIENT_STATE' &&
+      nextPistolWinner !== null &&
+      nextPistolWinner !== knownPistolWinner(this.advice.observed, this.round)
     ) {
+      const observed = { ...this.advice.observed, history: state.history };
       this.advice = {
         ...this.advice,
-        receipt,
-        observed: state,
-        side,
-        content: this.buildAdvice(receipt, state, side),
+        observed,
+        content: this.buildAdvice(this.advice.receipt, observed, this.advice.side),
       };
     }
 

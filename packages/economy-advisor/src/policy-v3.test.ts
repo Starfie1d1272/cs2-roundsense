@@ -300,7 +300,7 @@ describe('Policy V3 deterministic core', () => {
     expect(out.defaultOptionId).toBe(side === 'CT' ? out.options[0]?.id : undefined);
   });
 
-  it('uses ordinary economy options when the previous pistol winner is UNKNOWN', () => {
+  it('keeps UNKNOWN POST_PISTOL on ordinary current-economy assessment', () => {
     const current = state();
     current.round.side = observed('CT');
     current.history = {
@@ -318,19 +318,16 @@ describe('Policy V3 deterministic core', () => {
         },
       ],
     };
-    const ordinary = {
-      ...current,
-      round: { ...current.round, context: observed('NORMAL' as const) },
-    };
-    const compact = (output: ReturnType<typeof recommendPolicyV3>) =>
-      output.options.map((option) => ({
-        mode: option.mode,
-        adviceStrength: option.adviceStrength,
-        spendingGuidance: option.spendingGuidance,
-        purchases: option.purchases,
-      }));
-
-    expect(compact(recommendPolicyV3(current))).toEqual(compact(recommendPolicyV3(ordinary)));
+    const out = recommendPolicyV3(current);
+    expect(out.status).toBe('READY');
+    expect(out.futureAffordability).toMatchObject({
+      status: 'NOT_APPLICABLE',
+      reason: 'POST_PISTOL_STRATEGY',
+      boundaries: [],
+    });
+    expect(out.options.some((option) => option.mode === 'FULL')).toBe(true);
+    expect(out.options.some((option) => option.mode === 'FORCE')).toBe(false);
+    expect(out.options.some((option) => option.mode === 'LIGHT')).toBe(false);
   });
 
   it.each(['T', 'CT'] as const)('never emits armor-zero generic FORCE for %s', (side) => {
@@ -985,7 +982,7 @@ describe('Policy V3 deterministic core', () => {
     },
   );
 
-  it('keeps the frozen post-pistol loser bundle canonical and routes unknown history to normal economy', () => {
+  it('keeps the frozen post-pistol loser bundle canonical', () => {
     const compact = (output: ReturnType<typeof recommendPolicyV3>) =>
       output.options.map((option) => ({
         id: option.id,
@@ -1023,23 +1020,6 @@ describe('Policy V3 deterministic core', () => {
         ],
       },
     ]);
-    const unknown = state();
-    unknown.round.side = observed('CT');
-    unknown.history = {
-      integrity: 'COMPLETE',
-      previousRounds: [
-        {
-          roundNumber: 1,
-          winner: { status: 'UNKNOWN', source: 'test', asOfSeq: 1, reason: 'missing' },
-          planted: observed(false),
-        },
-      ],
-    };
-    const ordinary = {
-      ...unknown,
-      round: { ...unknown.round, context: observed('NORMAL' as const) },
-    };
-    expect(compact(recommendPolicyV3(unknown))).toEqual(compact(recommendPolicyV3(ordinary)));
   });
 
   it('does not fabricate boundary values when NORMAL own money is UNKNOWN', () => {

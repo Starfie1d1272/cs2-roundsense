@@ -301,4 +301,51 @@ describe('pistol outcome recovery', () => {
       );
     },
   );
+
+  it('prefers map.round_wins over the R2 scoreboard fallback and retains it on later missing frames', () => {
+    const tracker = new PolicyStateTracker();
+    const fallback = payload(1);
+    fallback.map!.team_ct!.score = 1;
+    fallback.map!.team_t!.score = 0;
+    const fallbackState = tracker.observe(fallback, 1);
+    expect(fallbackState.history.previousRounds.at(-1)?.winner).toMatchObject({
+      status: 'OBSERVED',
+      value: 'CT',
+      source: 'map.team_*.score fallback for R1',
+    });
+
+    const corrected = payload(1);
+    corrected.map!.round_wins = { '1': 'T_win_bomb' };
+    corrected.map!.team_ct!.score = 1;
+    corrected.map!.team_t!.score = 0;
+    const correctedState = tracker.observe(corrected, 2);
+    expect(correctedState.history.previousRounds.at(-1)?.winner).toMatchObject({
+      status: 'OBSERVED',
+      value: 'T',
+      source: 'map.round_wins',
+    });
+
+    const missing = payload(1);
+    missing.map!.team_ct!.score = 0;
+    missing.map!.team_t!.score = 0;
+    const laterState = tracker.observe(missing, 3);
+    expect(laterState.history.previousRounds.at(-1)?.winner).toMatchObject({
+      status: 'OBSERVED',
+      value: 'T',
+      source: 'map.round_wins',
+    });
+  });
+
+  it('does not infer the R13 winner from cumulative score at R14', () => {
+    const p = payload(13);
+    p.map!.team_ct!.score = 7;
+    p.map!.team_t!.score = 6;
+    p.map!.round_wins = undefined;
+
+    const state = new PolicyStateTracker().observe(p, 1);
+    expect(state.round.number.value).toBe(14);
+    expect(state.history.previousRounds.some((previous) => previous.roundNumber === 13)).toBe(
+      false,
+    );
+  });
 });

@@ -298,11 +298,21 @@ describe('live HUD semantics', () => {
   });
 
   it.each([
-    { winningSide: 'CT', expectedModes: ['FULL'], loss: false },
-    { winningSide: 'T', expectedModes: ['FORCE', 'PRESERVE'], loss: true },
+    {
+      winningSide: 'CT',
+      expectedModes: ['FULL', 'FULL'],
+      expectedSpends: [5200, 3550],
+      loss: false,
+    },
+    {
+      winningSide: 'T',
+      expectedModes: ['FORCE', 'PRESERVE'],
+      expectedSpends: [5200, 0],
+      loss: true,
+    },
   ] as const)(
     'refreshes the R2 recommendation when the R1 $winningSide pistol result arrives',
-    ({ winningSide, expectedModes, loss }) => {
+    ({ winningSide, expectedModes, expectedSpends, loss }) => {
       const opening = payload({
         map: {
           ...payload().map,
@@ -328,7 +338,9 @@ describe('live HUD semantics', () => {
 
       expect(before.round).toBe(2);
       expect(after.round).toBe(2);
+      expect(after.money).toBe(6000);
       expect(after.options.map((option) => option.mode)).toEqual(expectedModes);
+      expect(after.options.map((option) => option.spend)).toEqual(expectedSpends);
       expect(after.options).not.toEqual(before.options);
       expect(after.defaultOptionId !== null).toBe(loss);
       if (loss) {
@@ -336,6 +348,110 @@ describe('live HUD semantics', () => {
       }
     },
   );
+
+  it.each(['spent money during freeze time', 'omitted inventory in a later frame'] as const)(
+    'uses the locked R2 opening loadout when the pistol result arrives after the player %s',
+    (scenario) => {
+      const opening = payload({
+        map: {
+          ...payload().map,
+          round: 1,
+          team_ct: { score: 0, consecutive_round_losses: 0 },
+          team_t: { score: 0, consecutive_round_losses: 0 },
+        },
+        player: {
+          ...payload().player,
+          team: 'CT',
+          state: { money: 6000, armor: 0, helmet: false, defusekit: false },
+        },
+      });
+      const runtime = new HudRuntime();
+      runtime.observe(receipt(opening, 0, 0));
+
+      const latePlayer = {
+        ...opening.player!,
+        state: { money: 200, armor: 0, helmet: false, defusekit: false },
+        weapons:
+          scenario === 'spent money during freeze time'
+            ? { rifle: { name: 'weapon_m4a1', type: 'Rifle' } }
+            : undefined,
+      };
+      const late = payload({
+        map: { ...opening.map, round_wins: { '1': 'CT_win_elimination' } },
+        player: latePlayer,
+      });
+      runtime.observe(receipt(late, 1, 100));
+      const after = runtime.snapshot(100_000_000n);
+
+      expect(after).toMatchObject({ round: 2, money: 6000, policyStatus: 'READY' });
+      expect(after.options.map((option) => option.mode)).toEqual(['FULL', 'FULL']);
+      expect(after.options.map((option) => option.spend)).toEqual([5200, 3550]);
+    },
+  );
+
+  it('refreshes the R14 recommendation when the R13 winner arrives in the same round', () => {
+    const opening = payload({
+      map: {
+        ...payload().map,
+        round: 13,
+        team_ct: { score: 7, consecutive_round_losses: 0 },
+        team_t: { score: 6, consecutive_round_losses: 0 },
+      },
+      player: {
+        ...payload().player,
+        team: 'CT',
+        state: { money: 6000, armor: 0, helmet: false, defusekit: false },
+      },
+    });
+    const runtime = new HudRuntime();
+    runtime.observe(receipt(opening, 0, 0));
+    const before = runtime.snapshot(0n);
+
+    const resolved = payload({
+      map: { ...opening.map, round_wins: { '13': 'CT_win_elimination' } },
+    });
+    runtime.observe(receipt(resolved, 1, 100));
+    const after = runtime.snapshot(100_000_000n);
+
+    expect(before.round).toBe(14);
+    expect(after.round).toBe(14);
+    expect(after.money).toBe(6000);
+    expect(after.options.map((option) => option.mode)).toEqual(['FULL', 'FULL']);
+    expect(after.options.map((option) => option.spend)).toEqual([5200, 3550]);
+    expect(after.options).not.toEqual(before.options);
+  });
+
+  it('recomputes R2 advice when map.round_wins corrects the scoreboard fallback winner', () => {
+    const opening = payload({
+      map: {
+        ...payload().map,
+        round: 1,
+        team_ct: { score: 1, consecutive_round_losses: 0 },
+        team_t: { score: 0, consecutive_round_losses: 0 },
+      },
+      player: {
+        ...payload().player,
+        team: 'CT',
+        state: { money: 6000, armor: 0, helmet: false, defusekit: false },
+      },
+    });
+    const runtime = new HudRuntime();
+    runtime.observe(receipt(opening, 0, 0));
+    const before = runtime.snapshot(0n);
+
+    const corrected = payload({
+      map: { ...opening.map, round_wins: { '1': 'T_win_bomb' } },
+    });
+    runtime.observe(receipt(corrected, 1, 100));
+    const after = runtime.snapshot(100_000_000n);
+
+    expect(before.options.map((option) => option.mode)).toEqual(['FULL', 'FULL']);
+    expect(after.round).toBe(2);
+    expect(after.money).toBe(6000);
+    expect(after.options.map((option) => option.mode)).toEqual(['FORCE', 'PRESERVE']);
+    expect(after.options.map((option) => option.spend)).toEqual([5200, 0]);
+    expect(after.options.find((option) => option.isDefault)?.mode).toBe('FORCE');
+  });
 
   it('labels projected buying power for the post-pistol rifle and SMG choices', () => {
     const runtime = new HudRuntime();
