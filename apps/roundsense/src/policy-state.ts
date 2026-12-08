@@ -13,6 +13,7 @@ import type { Side } from '@roundsense/shared-types';
 import { inventoryFrom } from './inventory.js';
 
 const DEFAULT_PREFERENCE: UserPreference = { source: 'DEFAULT', awpPriority: 'NEUTRAL' };
+const R1_SCORE_FALLBACK_SOURCE = 'map.team_*.score fallback for R1';
 
 function observed<T>(value: T | undefined, source: string, seq: number): Fact<T> {
   return value === undefined
@@ -34,10 +35,19 @@ function side(value: string | undefined, seq: number): Fact<Side> {
     : unknown('player.team', seq, 'missing or non-player team');
 }
 
-function winner(value: string | null | undefined, seq: number): Fact<Side> {
+function winner(
+  value: string | null | undefined,
+  seq: number,
+  source = 'round.win_team',
+): Fact<Side> {
   return value === 'CT' || value === 'T'
-    ? observed<Side>(value, 'round.win_team', seq)
-    : unknown('round.win_team', seq, 'terminal winner missing');
+    ? observed<Side>(value, source, seq)
+    : unknown(source, seq, 'terminal winner missing');
+}
+
+function roundWinsWinner(value: string | undefined, seq: number): Fact<Side> {
+  const team = /^(CT|T)_win_(?:elimination|bomb|defuse|time)$/i.exec(value?.trim() ?? '')?.[1];
+  return winner(team?.toUpperCase(), seq, 'map.round_wins');
 }
 
 function roundContext(round: number | undefined, seq: number): Fact<RoundContext> {
@@ -78,6 +88,38 @@ export class PolicyStateTracker {
   private sawPlanted = false;
   private terminalRecordedFor: number | undefined;
   private lastCompleteInventory: Fact<InventoryState> | undefined;
+
+  private recordPreviousRound(record: RoundHistoryFact): void {
+    const existingIndex = this.previousRounds.findIndex(
+      (previous) => previous.roundNumber === record.roundNumber,
+    );
+    if (existingIndex === -1) {
+      this.previousRounds = [...this.previousRounds.slice(-5), record];
+      return;
+    }
+
+    const existing = this.previousRounds[existingIndex]!;
+    const existingWinnerIsAuthoritative =
+      existing.winner.status !== 'UNKNOWN' && existing.winner.source !== R1_SCORE_FALLBACK_SOURCE;
+    this.previousRounds = this.previousRounds.map((previous, index) =>
+      index === existingIndex
+        ? {
+            ...record,
+            winner:
+              existing.winner.status !== 'UNKNOWN' &&
+              (record.winner.status === 'UNKNOWN' ||
+                (record.winner.source === R1_SCORE_FALLBACK_SOURCE &&
+                  existingWinnerIsAuthoritative))
+                ? existing.winner
+                : record.winner,
+            planted:
+              record.planted.status === 'UNKNOWN' && existing.planted.status !== 'UNKNOWN'
+                ? existing.planted
+                : record.planted,
+          }
+        : previous,
+    );
+  }
 
   observe(
     payload: GsiPlayerPayload,
@@ -127,10 +169,7 @@ export class PolicyStateTracker {
     ) {
       const terminalWinner = winner(round.win_team, seq);
       const planted = tracked(this.sawPlanted, 'continuous normal-player GSI round.bomb', seq);
-      this.previousRounds = [
-        ...this.previousRounds.slice(-5),
-        { roundNumber: this.rawRound + 1, winner: terminalWinner, planted },
-      ];
+      this.recordPreviousRound({ roundNumber: this.rawRound + 1, winner: terminalWinner, planted });
       this.terminalRecordedFor = this.rawRound;
       if (terminalWinner.status !== 'UNKNOWN' && this.integrity === 'COLD_START') {
         this.integrity = 'COMPLETE';
@@ -149,6 +188,26 @@ export class PolicyStateTracker {
     }
 
     const currentRound = normalizeGsiMatchRound(rawCurrent, round?.phase);
+    const pistolRoundNumber = currentRound === 2 ? 1 : currentRound === 14 ? 13 : undefined;
+    if (pistolRoundNumber !== undefined && round?.phase !== 'over') {
+      let pistolWinner = roundWinsWinner(map?.round_wins?.[String(pistolRoundNumber)], seq);
+      if (pistolWinner.status === 'UNKNOWN' && pistolRoundNumber === 1) {
+        const ctScore = map?.team_ct?.score;
+        const tScore = map?.team_t?.score;
+        const fallbackSide =
+          ctScore === 1 && tScore === 0 ? 'CT' : ctScore === 0 && tScore === 1 ? 'T' : undefined;
+        if (fallbackSide) {
+          pistolWinner = observed<Side>(fallbackSide, R1_SCORE_FALLBACK_SOURCE, seq);
+        }
+      }
+      if (pistolWinner.status !== 'UNKNOWN') {
+        this.recordPreviousRound({
+          roundNumber: pistolRoundNumber,
+          winner: pistolWinner,
+          planted: unknown('pistol round plant', seq, 'not available in map.round_wins or score'),
+        });
+      }
+    }
 
     const playerSide = side(payload.player?.team, seq);
     const score =

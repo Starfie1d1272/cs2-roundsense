@@ -551,9 +551,10 @@ reason 与测试暴露；它不能藏在 generic FORCE 中。AK/M4/SMG/paid-pist
 锁定行为：
 
 - T post-pistol 必须能同时表达 `PRESERVE` 与 `FORCE`；不得压成一个 Top-1；
-- POST_PISTOL winner/loser、T loser multimodality、CT loser FORCE-dominant +
-  fallback 与 history-unavailable UNKNOWN 行为全部保留；不得调用 NORMAL LIGHT
-  boundary/mode selection；
+- POST_PISTOL 的胜方、败方策略保持独立：已知胜方走转化建议，已知败方走冻结的
+  阵营策略；UNKNOWN 结果按常规当前经济评估，CT 强起优先级要求已确认败方；
+- POST_PISTOL 的 future affordability 保持 `NOT_APPLICABLE`，不生成 NORMAL 的
+  `LIGHT` boundary；
 - `LIGHT` 是真实少数 mode，contract 必须能表达，但不要求每次都输出，更不要求
   exact weapon-bundle imitation；
 - CT post-pistol 可以给 FORCE-dominant default，但仍由 affordability、inventory、
