@@ -1,6 +1,6 @@
 {
   "name": "cs2-roundsense",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "private": true,
   "packageManager": "pnpm@12.26.0",
   "description": "RoundSense — read-only real-time decision-assist research for CS2: C4 time estimation and personal economy advisor",
