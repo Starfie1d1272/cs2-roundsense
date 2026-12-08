@@ -163,6 +163,8 @@ cargo build --release --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
 pnpm --filter @roundsense/desktop package:win
 ```
 
+RoundSense 的版本化 CS2 经济常数与零依赖 GSI 协议解析/接收器基于共享基础设施 [cs2-toolkit](https://github.com/Starfie1d1272/cs2-toolkit)（`@cs2-toolkit/game-data`、`@cs2-toolkit/gsi`）。
+
 <details>
 <summary>仓库结构</summary>
 
