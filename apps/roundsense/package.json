@@ -10,7 +10,7 @@
   "dependencies": {
     "@roundsense/c4-estimator": "workspace:*",
     "@roundsense/economy-advisor": "workspace:*",
-    "@cs2-toolkit/gsi": "0.1.0",
+    "@cs2-toolkit/gsi": "0.1.1",
     "@roundsense/shared-types": "workspace:*"
   },
   "devDependencies": {

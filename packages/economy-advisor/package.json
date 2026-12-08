@@ -7,7 +7,7 @@
   "types": "src/index.ts",
   "license": "MIT",
   "dependencies": {
-    "@cs2-toolkit/game-data": "0.2.1",
+    "@cs2-toolkit/game-data": "0.2.2",
     "@roundsense/shared-types": "workspace:*",
     "zod": "^4.6.7"
   }
