@@ -219,14 +219,14 @@ importers:
   apps/gsi-recorder:
     dependencies:
       '@cs2-toolkit/gsi':
-        specifier: 0.1.0
-        version: 0.1.0
+        specifier: 0.1.1
+        version: 0.1.1
 
   apps/roundsense:
     dependencies:
       '@cs2-toolkit/gsi':
-        specifier: 0.1.0
-        version: 0.1.0
+        specifier: 0.1.1
+        version: 0.1.1
       '@roundsense/c4-estimator':
         specifier: workspace:*
         version: link:../../packages/c4-estimator
@@ -250,8 +250,8 @@ importers:
   packages/c4-estimator:
     dependencies:
       '@cs2-toolkit/gsi':
-        specifier: 0.1.0
-        version: 0.1.0
+        specifier: 0.1.1
+        version: 0.1.1
       '@roundsense/shared-types':
         specifier: workspace:*
         version: link:../shared-types
@@ -259,8 +259,8 @@ importers:
   packages/economy-advisor:
     dependencies:
       '@cs2-toolkit/game-data':
-        specifier: 0.2.1
-        version: 0.2.1
+        specifier: 0.2.2
+        version: 0.2.2
       '@roundsense/shared-types':
         specifier: workspace:*
         version: link:../shared-types
@@ -271,8 +271,8 @@ importers:
   packages/replay-harness:
     dependencies:
       '@cs2-toolkit/gsi':
-        specifier: 0.1.0
-        version: 0.1.0
+        specifier: 0.1.1
+        version: 0.1.1
       '@roundsense/c4-estimator':
         specifier: workspace:*
         version: link:../c4-estimator
@@ -369,13 +369,13 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@cs2-toolkit/game-data@0.2.1':
-    resolution: {integrity: sha512-l9/IRiJo4A3d/QRdipfn9xSp4Rx2zqmhNqwnqJrOyeemSSpm0ZKatHua/fLh6CJMFhjXNkRmQX1tF+mhJV8OPg==}
-    engines: {node: '>=24.0.0'}
+  '@cs2-toolkit/game-data@0.2.2':
+    resolution: {integrity: sha512-gLKJ834ranupQyhnbf0z5YRdeBmLAmER6cCb3QwcMR3kCosg8hovwgEUNzwg/exQIh0mHR2ALYTKnKMtX0JAFQ==}
+    engines: {node: '>=22.0.0'}
 
-  '@cs2-toolkit/gsi@0.1.0':
-    resolution: {integrity: sha512-IbAMeiwNSieXy3Mub39mS+vB4v0ubsgCmL/JIyrbtsnUvi1ITb4WjUyEc5J3dIHFnPeMrGe9eMgunScS59Quqw==}
-    engines: {node: '>=24.0.0'}
+  '@cs2-toolkit/gsi@0.1.1':
+    resolution: {integrity: sha512-hCrqaYOIq3hoBhSuXTQymzcDa7myslCd8Qvo6XvEG+rgd6qw5hyFeta/9xXtmQ469+G8YJkq96pTDK9vF9Dhqg==}
+    engines: {node: '>=22.0.0'}
 
   '@esbuild/aix-ppc64@0.28.2':
     resolution: {integrity: sha512-XExcO+dvLKvVtNTibSTBej1NCAbaGhWn9Ww1ZPx80qsahhPFe/8jgWP0IchNe0F3HwkU7n8ejhH8bjonqht8mQ==}
@@ -1284,9 +1284,9 @@ snapshots:
   '@biomejs/cli-win32-x64@2.6.10':
     optional: true
 
-  '@cs2-toolkit/game-data@0.2.1': {}
+  '@cs2-toolkit/game-data@0.2.2': {}
 
-  '@cs2-toolkit/gsi@0.1.0': {}
+  '@cs2-toolkit/gsi@0.1.1': {}
 
   '@esbuild/aix-ppc64@0.28.2':
     optional: true
