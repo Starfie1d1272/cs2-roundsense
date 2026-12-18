@@ -125,7 +125,7 @@ fn resolve_sidecar_paths() -> Result<SidecarPaths, String> {
     }
 
     Err(format!(
-        "便携包文件不完整（缺少 sidecar 运行时或 UI 资源，目录: {}）。请重新完整解压 RoundSense 压缩包后再启动。",
+        "运行文件不完整（缺少 sidecar 运行时或 UI 资源，目录: {}）。请重新安装或完整解压 RoundSense 后再启动。",
         sidecar_dir.display()
     ))
 }

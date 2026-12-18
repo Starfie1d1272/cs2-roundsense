@@ -3,6 +3,7 @@
 mod overlay;
 mod placement;
 mod sidecar;
+mod updater;
 
 use overlay::{preview_overlay_geometry, set_overlay_state, spawn_tracker, OverlayHost};
 use sidecar::{logs_dir, SidecarState, WEB_ORIGIN};
@@ -13,6 +14,10 @@ use tauri::{
     AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_dialog::DialogExt;
+use updater::{
+    cancel_update, get_update_status, is_eligible_for_auto_update, is_managed_install,
+    retry_update_check, spawn_background_update_loop, spawn_startup_update_flow, UpdaterState,
+};
 
 fn show_fatal_error(message: &str) {
     #[cfg(windows)]
@@ -135,6 +140,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                 let _ = open_dir_in_os(&dir);
             }
             "quit" => {
+                app.state::<UpdaterState>().mark_allow_exit();
                 app.state::<SidecarState>().stop();
                 app.exit(0);
             }
@@ -158,6 +164,54 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+fn start_normal_app(app: &AppHandle) -> Result<(), String> {
+    app.state::<SidecarState>().ensure_started()?;
+
+    let overlay_url = format!("{WEB_ORIGIN}/overlay");
+    let overlay_parsed = overlay_url
+        .parse()
+        .map_err(|e| format!("无效的 overlay 地址: {e}"))?;
+    let overlay = WebviewWindowBuilder::new(app, "overlay", WebviewUrl::External(overlay_parsed))
+        .title("RoundSense HUD")
+        .decorations(false)
+        .shadow(false)
+        .resizable(false)
+        .transparent(true)
+        .always_on_top(true)
+        .focusable(false)
+        .focused(false)
+        .skip_taskbar(true)
+        .visible(false)
+        .inner_size(264.0, 140.0)
+        .on_navigation(|url| url.as_str() == format!("{WEB_ORIGIN}/overlay"))
+        .build()
+        .map_err(|e| format!("创建 HUD 叠层窗口失败: {e}"))?;
+    overlay
+        .set_ignore_cursor_events(true)
+        .map_err(|e| format!("设置 HUD 鼠标穿透失败: {e}"))?;
+
+    let settings_url = format!("{WEB_ORIGIN}/");
+    let settings_parsed = settings_url
+        .parse()
+        .map_err(|e| format!("无效的设置页地址: {e}"))?;
+    WebviewWindowBuilder::new(app, "settings", WebviewUrl::External(settings_parsed))
+        .title("RoundSense · 经济 HUD 设置")
+        .inner_size(1160.0, 760.0)
+        .min_inner_size(860.0, 620.0)
+        .on_navigation(|url| {
+            url.as_str() == format!("{WEB_ORIGIN}/")
+                || url.as_str() == format!("{WEB_ORIGIN}/overlay")
+        })
+        .build()
+        .map_err(|e| format!("创建设置窗口失败: {e}"))?;
+
+    setup_tray(app).map_err(|e| format!("创建系统托盘失败: {e}"))?;
+    spawn_tracker(app.clone());
+    app.state::<UpdaterState>().mark_normal_app_started();
+    spawn_background_update_loop(app.clone());
+    Ok(())
+}
+
 fn main() {
     let built = tauri::Builder::default()
         // single-instance MUST be registered first per Tauri v2 docs.
@@ -165,6 +219,7 @@ fn main() {
             show_settings_window(app);
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(OverlayHost::new())
         .manage(SidecarState::empty())
         .invoke_handler(tauri::generate_handler![
@@ -173,50 +228,29 @@ fn main() {
             pick_cs2_folder,
             open_directory,
             open_logs_dir,
+            get_update_status,
+            cancel_update,
+            retry_update_check,
         ])
         .setup(|app| {
-            app.state::<SidecarState>()
-                .ensure_started()
-                .map_err(|msg| std::io::Error::other(msg))?;
+            let current_version = app.package_info().version.to_string();
+            let managed = is_managed_install();
+            app.manage(UpdaterState::new(current_version, managed));
 
-            let overlay_url = format!("{WEB_ORIGIN}/overlay");
-            let overlay = WebviewWindowBuilder::new(
-                app,
-                "overlay",
-                WebviewUrl::External(overlay_url.parse()?),
-            )
-            .title("RoundSense HUD")
-            .decorations(false)
-            .shadow(false)
-            .resizable(false)
-            .transparent(true)
-            .always_on_top(true)
-            .focusable(false)
-            .focused(false)
-            .skip_taskbar(true)
-            .visible(false)
-            .inner_size(264.0, 140.0)
-            .on_navigation(|url| url.as_str() == format!("{WEB_ORIGIN}/overlay"))
-            .build()?;
-            overlay.set_ignore_cursor_events(true)?;
+            if is_eligible_for_auto_update(app.handle()) {
+                let handle = app.handle().clone();
+                spawn_startup_update_flow(handle, |app_handle| {
+                    if let Err(err) = start_normal_app(app_handle) {
+                        show_fatal_error(&err);
+                        app_handle.state::<UpdaterState>().mark_allow_exit();
+                        app_handle.state::<SidecarState>().stop();
+                        std::process::exit(1);
+                    }
+                });
+                return Ok(());
+            }
 
-            let settings_url = format!("{WEB_ORIGIN}/");
-            WebviewWindowBuilder::new(
-                app,
-                "settings",
-                WebviewUrl::External(settings_url.parse()?),
-            )
-            .title("RoundSense · 经济 HUD 设置")
-            .inner_size(1160.0, 760.0)
-            .min_inner_size(860.0, 620.0)
-            .on_navigation(|url| {
-                url.as_str() == format!("{WEB_ORIGIN}/")
-                    || url.as_str() == format!("{WEB_ORIGIN}/overlay")
-            })
-            .build()?;
-
-            setup_tray(app.handle())?;
-            spawn_tracker(app.handle().clone());
+            start_normal_app(app.handle()).map_err(std::io::Error::other)?;
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -237,9 +271,15 @@ fn main() {
         }
     };
 
-    app.run(|app_handle, event| {
-        if let RunEvent::Exit = event {
+    app.run(|app_handle, event| match event {
+        RunEvent::ExitRequested { api, .. } => {
+            if app_handle.state::<UpdaterState>().should_prevent_exit() {
+                api.prevent_exit();
+            }
+        }
+        RunEvent::Exit => {
             app_handle.state::<SidecarState>().stop();
         }
+        _ => {}
     });
 }

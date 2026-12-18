@@ -7,6 +7,9 @@ fn main() {
                 "pick_cs2_folder",
                 "open_directory",
                 "open_logs_dir",
+                "get_update_status",
+                "cancel_update",
+                "retry_update_check",
             ]),
         ),
     )

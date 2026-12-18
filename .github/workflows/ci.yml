@@ -31,7 +31,9 @@ jobs:
               - 'apps/roundsense/**'
               - 'packages/**'
               - 'scripts/build-desktop-sidecar.mjs'
+              - 'scripts/stage-desktop-resources.mjs'
               - 'scripts/package-windows-portable.mjs'
+              - 'scripts/gen-updater-manifest.mjs'
               - 'package.json'
               - 'pnpm-lock.yaml'
               - 'pnpm-workspace.yaml'
@@ -76,6 +78,7 @@ jobs:
           workspaces: apps/desktop/src-tauri
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @roundsense/desktop build:sidecar
+      - run: pnpm --filter @roundsense/desktop stage:resources
       - run: cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
       - run: cargo build --release --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
       - run: pnpm --filter @roundsense/desktop package:win
@@ -89,7 +92,7 @@ jobs:
           $bundleDir = Join-Path $stage 'RoundSense-win64'
           $exe = Join-Path $bundleDir 'RoundSense.exe'
           $sidecarNode = Join-Path $bundleDir 'sidecar\node.exe'
-          foreach ($required in @($exe, $sidecarNode, (Join-Path $bundleDir 'LICENSE.txt'), (Join-Path $bundleDir 'THIRD-PARTY-NOTICES.txt'), (Join-Path $bundleDir 'sidecar\NODE-LICENSE.txt'))) {
+          foreach ($required in @($exe, $sidecarNode, (Join-Path $bundleDir 'portable.marker'), (Join-Path $bundleDir 'LICENSE.txt'), (Join-Path $bundleDir 'THIRD-PARTY-NOTICES.txt'), (Join-Path $bundleDir 'sidecar\NODE-LICENSE.txt'))) {
             if (-not (Test-Path $required)) { throw "Missing required portable file: $required" }
           }
 
@@ -169,6 +172,9 @@ jobs:
             throw "Listening ports leaked after RoundSense.exe terminated: $($leakedPorts.LocalPort -join ', ')"
           }
           Write-Host "Verified clean shutdown: sidecar PID $sidecarPid exited and ports 3001/3100 released."
+      - name: Smoke-test NSIS installer and real n -> n+1 auto-update (ephemeral CI signing key)
+        shell: pwsh
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/ci-nsis-smoke.ps1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: RoundSense-win64-portable
