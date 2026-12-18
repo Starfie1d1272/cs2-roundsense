@@ -113,28 +113,36 @@ function Start-MockUpdateServer {
   $serverCode = @"
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
-const manifest = await readFile(process.argv[2], 'utf8');
-const binPath = process.argv[3];
-const binName = process.argv[4];
+const port = Number(process.argv[2]);
+const manifest = await readFile(process.argv[3], 'utf8');
+const binPath = process.argv[4];
+const binName = process.argv[5];
 const server = createServer(async (req, res) => {
-  if (req.url === '/latest.json') {
-    res.writeHead(200, { 'content-type': 'application/json' });
-    res.end(manifest);
-    return;
+  try {
+    if (req.url === '/latest.json') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(manifest);
+      return;
+    }
+    if (req.url === '/' + binName) {
+      const data = await readFile(binPath);
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': String(data.length) });
+      res.end(data);
+      return;
+    }
+    res.writeHead(404).end();
+  } catch (err) {
+    console.error(err);
+    res.writeHead(500).end(String(err));
   }
-  if (req.url === '/' + binName) {
-    const data = await readFile(binPath);
-    res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': String(data.length) });
-    res.end(data);
-    return;
-  }
-  res.writeHead(404).end();
 });
-server.listen(Number(process.argv[1]), '127.0.0.1');
+server.listen(port, '127.0.0.1');
 "@
   Set-Content -Path $serverScript -Value $serverCode -Encoding UTF8
   $binName = Split-Path $BinaryPath -Leaf
-  $srv = Start-Process -FilePath 'node' -ArgumentList @($serverScript, "$Port", $manifestPath, $BinaryPath, $binName) -PassThru -WindowStyle Hidden
+  $errLog = Join-Path $workDir 'mock-server.err.log'
+  $outLog = Join-Path $workDir 'mock-server.out.log'
+  $srv = Start-Process -FilePath 'node' -ArgumentList @($serverScript, "$Port", $manifestPath, $BinaryPath, $binName) -PassThru -WindowStyle Hidden -RedirectStandardOutput $outLog -RedirectStandardError $errLog
   $ready = $false
   for ($i = 0; $i -lt 30; $i++) {
     try {
@@ -144,7 +152,10 @@ server.listen(Number(process.argv[1]), '127.0.0.1');
     } catch {}
     Start-Sleep -Milliseconds 100
   }
-  if (-not $ready) { throw "Mock update server failed to listen on port $Port" }
+  if (-not $ready) {
+    if (Test-Path $errLog) { Get-Content $errLog }
+    throw "Mock update server failed to listen on port $Port"
+  }
   return $srv
 }
 
