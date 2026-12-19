@@ -266,6 +266,7 @@ jobs:
       R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
       R2_BUCKET: ${{ secrets.R2_BUCKET }}
       GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -274,7 +275,15 @@ jobs:
 
       - name: Guard against non-monotonic latest promotion
         run: |
-          current_latest="$(gh release view --json tagName --jq '.tagName' 2>/dev/null || true)"
+          if current_json="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq '.tag_name' 2>/tmp/gh_err)"; then
+            current_latest="$current_json"
+          elif grep -q 'HTTP 404' /tmp/gh_err; then
+            current_latest=""
+          else
+            cat /tmp/gh_err >&2
+            exit 1
+          fi
+          rm -f /tmp/gh_err
           if [ -n "$current_latest" ]; then
             node -e '
               const parse = (t) => t.replace(/^v/, "").split(".").map(Number);
