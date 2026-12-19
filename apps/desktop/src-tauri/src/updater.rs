@@ -475,16 +475,17 @@ pub fn handle_splash_close_requested(app: &AppHandle) {
 fn prepare_for_exit(app: &AppHandle) {
     log_event(
         "exit_hook",
-        "stopping sidecar, removing tray, destroying windows",
+        "stopping sidecar, removing tray, hiding windows for installer handoff",
     );
     let state = app.state::<UpdaterState>();
     state.did_prepare_for_exit.store(true, Ordering::SeqCst);
-    state.mark_allow_exit();
     app.state::<SidecarState>().stop();
     let _ = app.remove_tray_by_id("main-tray");
+    // Hide rather than destroy so destroying the sole splash window cannot end the main
+    // event loop and exit before `tauri-plugin-updater` invokes `ShellExecuteW`.
     for label in ["overlay", "settings", SPLASH_WINDOW_LABEL] {
         if let Some(win) = app.get_webview_window(label) {
-            let _ = win.destroy();
+            let _ = win.hide();
         }
     }
 }
@@ -790,7 +791,6 @@ fn apply_install(app: &AppHandle, update: Update, bytes: Vec<u8>) -> Result<bool
         Err(err) => {
             let tore_down = state.did_prepare_for_exit.load(Ordering::SeqCst);
             log_event("install", &format!("failed tore_down={tore_down} err={err}"));
-            let _ = tore_down;
             Err(classify_plugin_error(&err))
         }
     }
