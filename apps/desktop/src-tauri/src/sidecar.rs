@@ -9,7 +9,7 @@ use std::{
 };
 
 pub const WEB_ORIGIN: &str = "http://127.0.0.1:3100";
-const WEB_ADDR: &str = "127.0.0.1:3100";
+pub const WEB_ADDR: &str = "127.0.0.1:3100";
 const MAX_LOG_BYTES: u64 = 1024 * 1024;
 
 /// Returns the per-user RoundSense data directory (%LOCALAPPDATA%\RoundSense on Windows,

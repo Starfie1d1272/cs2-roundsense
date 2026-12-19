@@ -1,4 +1,4 @@
-use crate::sidecar::{logs_dir, SidecarState};
+use crate::sidecar::{logs_dir, SidecarState, WEB_ADDR};
 use semver::Version;
 use serde::Serialize;
 use std::{
@@ -21,7 +21,6 @@ const STARTUP_CHECK_BUDGET: Duration = Duration::from_secs(5);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(180);
 const BACKGROUND_CHECK_INTERVAL: Duration = Duration::from_secs(2 * 60 * 60);
 const DEFERRED_RETRY_INTERVAL: Duration = Duration::from_secs(60);
-const SNAPSHOT_ADDR: &str = "127.0.0.1:3100";
 const PORTABLE_MARKER_FILE: &str = "portable.marker";
 const UNINSTALLER_FILE: &str = "uninstall.exe";
 const MAX_UPDATER_LOG_BYTES: u64 = 1024 * 1024;
@@ -385,12 +384,12 @@ pub fn parse_idle_from_snapshot(body: &str) -> Option<bool> {
 /// Queries the local sidecar `/snapshot` to confirm there is no active CS2/GSI session.
 /// Any connection, read, status, or parse failure returns `false` (fail-safe deferral).
 pub fn is_sidecar_confirmed_idle() -> bool {
-    let addr: SocketAddr = SNAPSHOT_ADDR.parse().expect("fixed loopback address");
+    let addr: SocketAddr = WEB_ADDR.parse().expect("fixed loopback address");
     let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(400)) else {
         return false;
     };
     let _ = stream.set_read_timeout(Some(Duration::from_millis(400)));
-    let req = format!("GET /snapshot HTTP/1.0\r\nHost: {SNAPSHOT_ADDR}\r\nConnection: close\r\n\r\n");
+    let req = format!("GET /snapshot HTTP/1.0\r\nHost: {WEB_ADDR}\r\nConnection: close\r\n\r\n");
     if stream.write_all(req.as_bytes()).is_err() {
         return false;
     }
