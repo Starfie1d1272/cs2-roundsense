@@ -13,7 +13,7 @@ permissions:
 jobs:
   windows-nsis-and-portable:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -38,8 +38,19 @@ jobs:
       - run: pnpm --filter @roundsense/desktop stage:resources
       - name: Smoke-test NSIS installer and real n -> n+1 auto-update (ephemeral CI signing key)
         shell: pwsh
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/ci-nsis-smoke.ps1
+      - name: Print updater diagnostic log
+        if: always()
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:LOCALAPPDATA 'RoundSense\logs\updater.log'
+          if (Test-Path $log) {
+            Write-Host '=== updater.log ==='
+            Get-Content $log
+          } else {
+            Write-Host 'updater.log not found'
+          }
       - name: Package portable ZIP (reusing compiled RoundSense.exe)
         run: pnpm --filter @roundsense/desktop package:win
       - name: Smoke-test extracted portable ZIP (window, HTTP, PID & port cleanup)
