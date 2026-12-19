@@ -17,7 +17,7 @@ tokio = { version = "1", features = ["macros", "sync", "time"] }
 url = "2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = [
+windows-sys = { version = "0.101", features = [
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
   "Win32_Security",
