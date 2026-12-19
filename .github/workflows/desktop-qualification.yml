@@ -1,0 +1,138 @@
+name: desktop-qualification
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  windows-nsis-and-portable:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: apps/desktop/src-tauri
+          cache-all-crates: true
+      - name: Cache Tauri bundler tools (NSIS)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~\AppData\Local\tauri
+          key: tauri-tools-windows-cli-2.13.1
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @roundsense/desktop build:sidecar
+      - run: pnpm --filter @roundsense/desktop stage:resources
+      - name: Smoke-test NSIS installer and real n -> n+1 auto-update (ephemeral CI signing key)
+        shell: pwsh
+        timeout-minutes: 10
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/ci-nsis-smoke.ps1
+      - name: Package portable ZIP (reusing compiled RoundSense.exe)
+        run: pnpm --filter @roundsense/desktop package:win
+      - name: Smoke-test extracted portable ZIP (window, HTTP, PID & port cleanup)
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stage = Join-Path $env:TEMP 'roundsense-smoke'
+          if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+          Expand-Archive -Path 'apps/desktop/dist/RoundSense-win64-portable.zip' -DestinationPath $stage
+          $bundleDir = Join-Path $stage 'RoundSense-win64'
+          $exe = Join-Path $bundleDir 'RoundSense.exe'
+          $sidecarNode = Join-Path $bundleDir 'sidecar\node.exe'
+          foreach ($required in @($exe, $sidecarNode, (Join-Path $bundleDir 'portable.marker'), (Join-Path $bundleDir 'LICENSE.txt'), (Join-Path $bundleDir 'THIRD-PARTY-NOTICES.txt'), (Join-Path $bundleDir 'sidecar\NODE-LICENSE.txt'))) {
+            if (-not (Test-Path $required)) { throw "Missing required portable file: $required" }
+          }
+
+          $expectedNodeVersion = "v$((Get-Content .node-version).Trim())"
+          $actualNodeVersion = & $sidecarNode --version
+          if ($LASTEXITCODE -ne 0 -or $actualNodeVersion -ne $expectedNodeVersion) {
+            throw "Bundled Node.js is $actualNodeVersion, expected $expectedNodeVersion"
+          }
+
+          $proc = Start-Process -FilePath $exe -PassThru
+          $sidecarPid = $null
+          try {
+            $ready = $false
+            for ($i = 0; $i -lt 50; $i++) {
+              if ($proc.HasExited) {
+                $log = Join-Path $env:LOCALAPPDATA 'RoundSense\logs\sidecar.log'
+                if (Test-Path $log) { Get-Content $log }
+                throw "RoundSense.exe exited prematurely with code $($proc.ExitCode)"
+              }
+              try {
+                $h = Invoke-RestMethod -Uri 'http://127.0.0.1:3100/health' -TimeoutSec 1
+                if ($h.ok -eq $true -and $h.product -eq 'roundsense') {
+                  $ready = $true
+                  break
+                }
+              } catch {}
+              Start-Sleep -Milliseconds 200
+            }
+            if (-not $ready) { throw 'Timed out waiting for RoundSense.exe /health' }
+
+            $windowCreated = $false
+            for ($i = 0; $i -lt 50; $i++) {
+              if ($proc.HasExited) { throw "RoundSense.exe exited before creating settings window (code $($proc.ExitCode))" }
+              $proc.Refresh()
+              if ($proc.MainWindowHandle -ne [IntPtr]::Zero) {
+                $windowCreated = $true
+                break
+              }
+              Start-Sleep -Milliseconds 200
+            }
+            if (-not $windowCreated) { throw 'Timed out waiting for RoundSense.exe main settings window' }
+
+            $expectedNodePath = (Resolve-Path $sidecarNode).Path
+            $sidecarProc = Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" |
+              Where-Object { $_.ExecutablePath -and ($_.ExecutablePath -ieq $expectedNodePath) } |
+              Select-Object -First 1
+            if (-not $sidecarProc) { throw "Could not locate bundled sidecar process at $expectedNodePath" }
+            $sidecarPid = [int]$sidecarProc.ProcessId
+            Write-Host "Host window handle=$($proc.MainWindowHandle) title='$($proc.MainWindowTitle)', sidecar PID=$sidecarPid"
+
+            $root = Invoke-WebRequest -Uri 'http://127.0.0.1:3100/' -UseBasicParsing -TimeoutSec 3
+            $overlay = Invoke-WebRequest -Uri 'http://127.0.0.1:3100/overlay' -UseBasicParsing -TimeoutSec 3
+            $preview = Invoke-RestMethod -Uri 'http://127.0.0.1:3100/preview?scenario=ct-mid' -TimeoutSec 3
+            $svg = Invoke-WebRequest -Uri 'http://127.0.0.1:3100/assets/cs2/ak47.svg' -UseBasicParsing -TimeoutSec 3
+            if ($root.StatusCode -ne 200 -or $overlay.StatusCode -ne 200 -or $svg.StatusCode -ne 200) {
+              throw 'Unexpected HTTP status from bundled sidecar'
+            }
+            if ($preview.version -ne 2 -or $preview.options.Count -lt 1) {
+              throw 'Invalid Policy V3 preview response'
+            }
+            Write-Host "Smoke test HTTP checks passed (preview options: $($preview.options.Count))"
+          } finally {
+            if (-not $proc.HasExited) {
+              Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+              $proc.WaitForExit(5000) | Out-Null
+            }
+          }
+
+          Start-Sleep -Seconds 2
+          if ($sidecarPid -and (Get-Process -Id $sidecarPid -ErrorAction SilentlyContinue)) {
+            throw "Sidecar node.exe PID $sidecarPid is still alive after RoundSense.exe terminated"
+          }
+          $leakedPorts = Get-NetTCPConnection -LocalPort 3100,3001 -State Listen -ErrorAction SilentlyContinue
+          if ($leakedPorts) {
+            throw "Listening ports leaked after RoundSense.exe terminated: $($leakedPorts.LocalPort -join ', ')"
+          }
+          Write-Host "Verified clean shutdown: sidecar PID $sidecarPid exited and ports 3001/3100 released."
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: RoundSense-win64-portable-smoke
+          path: apps/desktop/dist/RoundSense-win64-portable.zip
+          retention-days: 7

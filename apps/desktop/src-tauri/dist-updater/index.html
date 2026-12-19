@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' http://ipc.localhost ipc:; frame-ancestors 'none'; base-uri 'none'"
+    />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>RoundSense 更新</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #0e1116;
+        --panel: #151a22;
+        --border: rgba(255, 255, 255, 0.08);
+        --text: #e8edf5;
+        --muted: #8b96a8;
+        --accent: #3fa9f5;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        height: 100%;
+        background: var(--bg);
+        color: var(--text);
+        font-family:
+          'Segoe UI',
+          system-ui,
+          -apple-system,
+          sans-serif;
+        user-select: none;
+        overflow: hidden;
+      }
+      .shell {
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        padding: 20px 22px 18px;
+        background: var(--panel);
+        border: 1px solid var(--border);
+      }
+      .brand {
+        font-size: 13px;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        color: var(--muted);
+      }
+      .status {
+        margin: 10px 0 12px;
+        font-size: 14px;
+        line-height: 1.4;
+        color: var(--text);
+      }
+      .track {
+        width: 100%;
+        height: 6px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.09);
+        overflow: hidden;
+      }
+      .fill {
+        height: 100%;
+        width: 12%;
+        border-radius: 999px;
+        background: var(--accent);
+        transition: width 160ms ease;
+      }
+      .fill.indeterminate {
+        width: 34%;
+        animation: slide 1.15s ease-in-out infinite;
+      }
+      @keyframes slide {
+        0% {
+          transform: translateX(-110%);
+        }
+        100% {
+          transform: translateX(310%);
+        }
+      }
+      .foot {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin-top: 14px;
+      }
+      .detail {
+        font-size: 12px;
+        color: var(--muted);
+      }
+      button {
+        padding: 5px 14px;
+        border-radius: 6px;
+        border: 1px solid var(--border);
+        background: rgba(255, 255, 255, 0.06);
+        color: var(--text);
+        font-size: 12px;
+        cursor: pointer;
+      }
+      button:hover:not(:disabled) {
+        background: rgba(255, 255, 255, 0.12);
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell" role="status" aria-live="polite">
+      <div>
+        <div class="brand">RoundSense</div>
+        <div id="status-text" class="status">正在准备更新…</div>
+        <div class="track" aria-hidden="true">
+          <div id="progress-fill" class="fill indeterminate"></div>
+        </div>
+      </div>
+      <div class="foot">
+        <span id="detail-text" class="detail"></span>
+        <button id="cancel-btn" type="button">取消</button>
+      </div>
+    </div>
+    <script>
+      (() => {
+        const statusEl = document.getElementById('status-text');
+        const detailEl = document.getElementById('detail-text');
+        const fillEl = document.getElementById('progress-fill');
+        const cancelBtn = document.getElementById('cancel-btn');
+        const invoke = window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke;
+
+        function fmtMb(bytes) {
+          return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+        }
+
+        function render(state) {
+          if (!state) return;
+          statusEl.textContent = state.message || '正在检查更新…';
+          cancelBtn.disabled = !state.canCancel;
+
+          if (state.phase === 'downloading' && state.totalBytes && state.totalBytes > 0) {
+            const pct = Math.min(100, Math.round((state.downloadedBytes / state.totalBytes) * 100));
+            fillEl.classList.remove('indeterminate');
+            fillEl.style.width = pct + '%';
+            detailEl.textContent =
+              fmtMb(state.downloadedBytes) + ' / ' + fmtMb(state.totalBytes) + ' (' + pct + '%)';
+          } else if (state.phase === 'downloading' && state.downloadedBytes > 0) {
+            fillEl.classList.add('indeterminate');
+            detailEl.textContent = '已下载 ' + fmtMb(state.downloadedBytes);
+          } else if (state.phase === 'verifying' || state.phase === 'installing') {
+            fillEl.classList.remove('indeterminate');
+            fillEl.style.width = '100%';
+            detailEl.textContent = state.availableVersion ? '目标版本 v' + state.availableVersion : '';
+          } else {
+            fillEl.classList.add('indeterminate');
+            detailEl.textContent = state.availableVersion ? '发现 v' + state.availableVersion : '';
+          }
+        }
+
+        cancelBtn.addEventListener('click', () => {
+          if (!invoke) return;
+          cancelBtn.disabled = true;
+          void invoke('cancel_update');
+        });
+
+        async function poll() {
+          if (!invoke) return;
+          try {
+            render(await invoke('get_update_status'));
+          } catch {
+            // Host may be transitioning to install/exit.
+          }
+        }
+
+        void poll();
+        setInterval(() => void poll(), 150);
+      })();
+    </script>
+  </body>
+</html>

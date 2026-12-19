@@ -4,9 +4,11 @@
   "private": true,
   "scripts": {
     "build:sidecar": "node ../../scripts/build-desktop-sidecar.mjs",
+    "stage:resources": "node ../../scripts/stage-desktop-resources.mjs",
     "package:win": "node ../../scripts/package-windows-portable.mjs"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "2.13.1",
     "esbuild": "^0.28.2"
   }
 }

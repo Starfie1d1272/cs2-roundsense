@@ -320,7 +320,7 @@ export async function startHudService(options: HudServiceOptions) {
     if (request.method === 'GET' && path === '/snapshot') {
       response
         .writeHead(200, { 'content-type': 'application/json' })
-        .end(JSON.stringify(snapshot()));
+        .end(JSON.stringify({ ...snapshot(), writeBusy: settingsBusy || gsiMutationBusy }));
       return;
     }
     if (request.method === 'GET' && path === '/preview') {

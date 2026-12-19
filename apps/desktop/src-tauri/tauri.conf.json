@@ -1,10 +1,11 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "RoundSense",
+  "mainBinaryName": "RoundSense",
   "version": "0.1.3",
   "identifier": "dev.roundsense.hud",
   "build": {
-    "frontendDist": "dist-empty"
+    "frontendDist": "dist-updater"
   },
   "app": {
     "withGlobalTauri": true,
@@ -22,7 +23,7 @@
         },
         {
           "identifier": "settings",
-          "description": "Local Settings window: HUD placement preview and native folder commands.",
+          "description": "Local Settings window: HUD placement preview, native folder commands, and narrow read-only updater status/intent.",
           "windows": ["settings"],
           "remote": {
             "urls": ["http://127.0.0.1:3100/"]
@@ -31,14 +32,50 @@
             "allow-preview-overlay-geometry",
             "allow-pick-cs2-folder",
             "allow-open-directory",
-            "allow-open-logs-dir"
+            "allow-open-logs-dir",
+            "allow-get-update-status",
+            "allow-cancel-update",
+            "allow-retry-update-check"
           ]
+        },
+        {
+          "identifier": "updater-splash",
+          "description": "Local static startup updater page: read-only status and cancel intent only.",
+          "windows": ["updater-splash"],
+          "local": true,
+          "permissions": ["allow-get-update-status", "allow-cancel-update"]
         }
       ]
     }
   },
   "bundle": {
-    "active": false,
-    "icon": ["icons/icon.png", "icons/icon.ico"]
+    "active": true,
+    "targets": ["nsis"],
+    "createUpdaterArtifacts": true,
+    "icon": ["icons/icon.png", "icons/icon.ico"],
+    "resources": {
+      "../dist/nsis-resources/sidecar": "sidecar",
+      "../dist/nsis-resources/LICENSE.txt": "LICENSE.txt",
+      "../dist/nsis-resources/THIRD-PARTY-NOTICES.txt": "THIRD-PARTY-NOTICES.txt"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDhFNDA2RjkyQTZGMkVFMjcKUldRbjd2S21rbTlBamdmOUxNK2w4b0Z0Q3FDd2Q3U2YvcFF6UlJ2cFFKMCtXeWhCR3M5bllZSksK",
+      "requireSignedVersion": true,
+      "endpoints": [
+        "https://dakupdate.starfie1d.top/releases/roundsense/latest.json",
+        "https://github.com/Starfie1d1272/cs2-roundsense/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

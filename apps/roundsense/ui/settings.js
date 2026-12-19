@@ -555,6 +555,43 @@
     diagOpenLogsBtn.addEventListener('click', () => {
       void tauriInvoke('open_logs_dir');
     });
+
+    const diagUpdateRow = document.getElementById('diag-update-row');
+    const diagUpdateStatus = document.getElementById('diag-update-status');
+    const diagUpdateRetry = document.getElementById('diag-update-retry');
+    const diagUpdateCancel = document.getElementById('diag-update-cancel');
+
+    const renderUpdateStatus = (state) => {
+      if (!state || !diagUpdateRow || !diagUpdateStatus) return;
+      diagUpdateRow.hidden = false;
+      const versionLabel = state.currentVersion ? 'v' + state.currentVersion + ' · ' : '';
+      diagUpdateStatus.textContent = versionLabel + (state.message || state.phase || '');
+      if (diagUpdateRetry) diagUpdateRetry.hidden = !state.canRetry;
+      if (diagUpdateCancel) diagUpdateCancel.hidden = !state.canCancel;
+    };
+
+    const refreshUpdateStatus = async () => {
+      try {
+        renderUpdateStatus(await tauriInvoke('get_update_status'));
+      } catch {
+        // Ignore when running outside desktop updater host.
+      }
+    };
+
+    if (diagUpdateRetry) {
+      diagUpdateRetry.addEventListener('click', () => {
+        diagUpdateRetry.hidden = true;
+        void tauriInvoke('retry_update_check').then(() => setTimeout(refreshUpdateStatus, 300));
+      });
+    }
+    if (diagUpdateCancel) {
+      diagUpdateCancel.addEventListener('click', () => {
+        diagUpdateCancel.hidden = true;
+        void tauriInvoke('cancel_update').then(() => setTimeout(refreshUpdateStatus, 200));
+      });
+    }
+    void refreshUpdateStatus();
+    setInterval(() => void refreshUpdateStatus(), 5000);
   }
 
   async function boot() {
