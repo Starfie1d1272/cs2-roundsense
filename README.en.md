@@ -46,8 +46,8 @@ The overlay appears automatically during freeze time, locks the opening buy plan
 > **Requirements**: Windows 10 / 11 (64-bit) and Microsoft Edge WebView2 Runtime (pre-installed on Windows 11).  
 > **Display mode**: Set CS2 to **Fullscreen Windowed** or **Windowed** so the transparent desktop overlay can render above the game.
 
-1. Download `RoundSense-win64-portable.zip` from the [latest Release](https://github.com/Starfie1d1272/cs2-roundsense/releases/latest) and extract the entire archive.
-2. Run `RoundSense.exe` to open the settings and preview window (runtime is bundled; no Node or extra dependencies needed).
+1. Download the official Windows installer `RoundSense_<version>_x64-setup.exe` from the [latest Release](https://github.com/Starfie1d1272/cs2-roundsense/releases/latest) (per-user install, no admin required, with signed automatic updates). A manual `RoundSense-win64-portable.zip` is also available (portable builds do not auto-update).
+2. Launch RoundSense to open the settings and preview window (runtime is bundled; no Node or extra dependencies needed).
 3. Click **Install GSI Config** under **Game Integration & Connection** (auto-detects Steam/CS2 and backs up existing configs; you can also browse manually).
 4. Adjust HUD placement, scale, opacity, and economy role — changes apply immediately and save automatically.
 5. Launch or restart CS2 and join a competitive match. Closing the settings window minimizes RoundSense to the system tray; right-click the tray icon to quit.
@@ -155,11 +155,12 @@ pnpm lint
 pnpm typecheck
 pnpm test
 
-# Build bundled desktop sidecar
+# Build bundled desktop sidecar and stage shared NSIS/portable resources
 pnpm --filter @roundsense/desktop build:sidecar
+pnpm --filter @roundsense/desktop stage:resources
 
-# Build desktop host and package Windows portable ZIP (on Windows)
-cargo build --release --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
+# Build Windows NSIS installer (signing requires TAURI_SIGNING_PRIVATE_KEY) or portable ZIP
+pnpm --filter @roundsense/desktop exec tauri build --bundles nsis
 pnpm --filter @roundsense/desktop package:win
 ```
 

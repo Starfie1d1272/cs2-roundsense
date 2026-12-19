@@ -1,0 +1,268 @@
+name: release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Stable release tag (vX.Y.Z)'
+        required: true
+        type: string
+      sha:
+        description: 'Exact commit SHA the tag must point to (optional)'
+        required: false
+        type: string
+      skip_r2:
+        description: 'Skip R2 mirror upload/promotion (GitHub Release only)'
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: roundsense-stable-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build signed NSIS installer and portable ZIP
+    runs-on: windows-latest
+    environment: release
+    timeout-minutes: 15
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      asset_name: ${{ steps.meta.outputs.asset_name }}
+    steps:
+      - name: Resolve release ref
+        id: meta
+        shell: pwsh
+        run: |
+          $tag = '${{ inputs.tag || github.ref_name }}'.Trim()
+          if ($tag -notmatch '^v\d+\.\d+\.\d+$') {
+            throw "Expected stable SemVer tag vX.Y.Z, got '$tag'"
+          }
+          $ver = $tag.Substring(1)
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "version=$ver" >> $env:GITHUB_OUTPUT
+          "asset_name=RoundSense_${ver}_x64-setup.exe" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ steps.meta.outputs.tag }}
+
+      - name: Verify tag matches expected SHA and app versions
+        shell: pwsh
+        env:
+          EXPECTED_SHA: ${{ inputs.sha }}
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          $head = (git rev-parse HEAD).Trim()
+          if ($env:EXPECTED_SHA -and ($head -ne $env:EXPECTED_SHA.Trim())) {
+            throw "Tag points to $head, expected $env:EXPECTED_SHA"
+          }
+          $tauriConf = Get-Content 'apps/desktop/src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json
+          if ($tauriConf.version -ne $env:RELEASE_VERSION) {
+            throw "tauri.conf.json version ($($tauriConf.version)) != tag version ($env:RELEASE_VERSION)"
+          }
+          if (-not $tauriConf.plugins.updater.pubkey -or -not $tauriConf.plugins.updater.requireSignedVersion) {
+            throw 'tauri.conf.json must configure updater pubkey and requireSignedVersion=true'
+          }
+          $rootPkg = Get-Content 'package.json' -Raw | ConvertFrom-Json
+          if ($rootPkg.version -ne $env:RELEASE_VERSION) {
+            throw "package.json version ($($rootPkg.version)) != tag version ($env:RELEASE_VERSION)"
+          }
+          $desktopPkg = Get-Content 'apps/desktop/package.json' -Raw | ConvertFrom-Json
+          if ($desktopPkg.version -ne $env:RELEASE_VERSION) {
+            throw "apps/desktop/package.json version ($($desktopPkg.version)) != tag version ($env:RELEASE_VERSION)"
+          }
+          $cargoToml = Get-Content 'apps/desktop/src-tauri/Cargo.toml' -Raw
+          if ($cargoToml -notmatch "(?m)^version\s*=\s*`"$([regex]::Escape($env:RELEASE_VERSION))`"\s*$") {
+            throw "apps/desktop/src-tauri/Cargo.toml version != tag version ($env:RELEASE_VERSION)"
+          }
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: apps/desktop/src-tauri
+          cache-all-crates: true
+      - name: Cache Tauri bundler tools (NSIS)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~\AppData\Local\tauri
+          key: tauri-tools-windows-cli-2.13.1
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @roundsense/desktop build:sidecar
+      - run: pnpm --filter @roundsense/desktop stage:resources
+
+      - name: Build signed NSIS installer (pinned Tauri CLI)
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if (-not $env:TAURI_SIGNING_PRIVATE_KEY) {
+            throw 'Missing TAURI_SIGNING_PRIVATE_KEY secret in release environment'
+          }
+          $tauriCmd = (Resolve-Path 'apps/desktop/node_modules/.bin/tauri.cmd').Path
+          Push-Location 'apps/desktop/src-tauri'
+          try {
+            & $tauriCmd build --bundles nsis
+            if ($LASTEXITCODE -ne 0) { throw 'tauri build failed' }
+          } finally {
+            Pop-Location
+          }
+
+      - name: Package manual portable ZIP (reusing signed release RoundSense.exe)
+        run: pnpm --filter @roundsense/desktop package:win
+
+      - name: Stage release assets and paired updater manifests
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+          ASSET_NAME: ${{ steps.meta.outputs.asset_name }}
+        run: |
+          $out = 'release-dist'
+          if (Test-Path $out) { Remove-Item -Recurse -Force $out }
+          New-Item -ItemType Directory -Path $out | Out-Null
+          $nsisDir = 'apps/desktop/src-tauri/target/release/bundle/nsis'
+          $setupExe = Join-Path $nsisDir $env:ASSET_NAME
+          $sigFile = "$setupExe.sig"
+          $portableZip = 'apps/desktop/dist/RoundSense-win64-portable.zip'
+          foreach ($f in @($setupExe, $sigFile, $portableZip)) {
+            if (-not (Test-Path $f)) { throw "Missing expected release artifact: $f" }
+          }
+          Copy-Item $setupExe (Join-Path $out $env:ASSET_NAME)
+          Copy-Item $sigFile (Join-Path $out "$($env:ASSET_NAME).sig")
+          Copy-Item $portableZip (Join-Path $out 'RoundSense-win64-portable.zip')
+          node scripts/gen-updater-manifest.mjs `
+            --version $env:RELEASE_VERSION `
+            --asset-name $env:ASSET_NAME `
+            --sig-file $sigFile `
+            --out-dir (Join-Path $out 'manifests')
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to generate updater manifests' }
+          Get-FileHash (Join-Path $out $env:ASSET_NAME), (Join-Path $out 'RoundSense-win64-portable.zip') -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } |
+            Set-Content -Path (Join-Path $out 'SHA256SUMS.txt') -Encoding UTF8
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: roundsense-release-dist
+          path: release-dist
+          retention-days: 14
+
+  publish:
+    name: Upload versioned release assets (GitHub + R2)
+    needs: build
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ needs.build.outputs.tag }}
+      ASSET_NAME: ${{ needs.build.outputs.asset_name }}
+      SKIP_R2: ${{ inputs.skip_r2 || false }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+      R2_BUCKET: ${{ secrets.R2_BUCKET }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: roundsense-release-dist
+          path: dist
+
+      - name: Upload versioned assets to R2 and verify readback
+        if: ${{ env.SKIP_R2 != 'true' }}
+        run: |
+          for v in R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_ENDPOINT R2_BUCKET; do
+            if [ -z "${!v}" ]; then
+              echo "::error::Missing required R2 secret '$v' in release environment (or rerun with skip_r2=true)."
+              exit 1
+            fi
+          done
+          export AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID"
+          export AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY"
+          export AWS_DEFAULT_REGION=auto
+          prefix="s3://${R2_BUCKET}/releases/roundsense/${RELEASE_TAG}"
+          aws s3 cp "dist/${ASSET_NAME}" "${prefix}/${ASSET_NAME}" \
+            --endpoint-url "$R2_ENDPOINT" \
+            --content-type application/vnd.microsoft.portable-executable \
+            --cache-control "public, max-age=31536000, immutable"
+          aws s3 cp "dist/${ASSET_NAME}.sig" "${prefix}/${ASSET_NAME}.sig" \
+            --endpoint-url "$R2_ENDPOINT" \
+            --content-type text/plain \
+            --cache-control "public, max-age=31536000, immutable"
+          aws s3 cp "dist/manifests/r2/latest.json" "${prefix}/latest.json" \
+            --endpoint-url "$R2_ENDPOINT" \
+            --content-type application/json \
+            --cache-control "public, max-age=31536000, immutable"
+          aws s3 cp "${prefix}/${ASSET_NAME}" /tmp/r2-readback --endpoint-url "$R2_ENDPOINT"
+          cmp "dist/${ASSET_NAME}" /tmp/r2-readback
+          rm -f /tmp/r2-readback
+
+      - name: Upload draft/non-latest GitHub Release assets
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          make_latest: 'false'
+          fail_on_unmatched_files: true
+          files: |
+            dist/${{ env.ASSET_NAME }}
+            dist/${{ env.ASSET_NAME }}.sig
+            dist/RoundSense-win64-portable.zip
+            dist/SHA256SUMS.txt
+            dist/manifests/github/latest.json
+
+  promote:
+    name: Promote stable latest pointers
+    needs: [build, publish]
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ needs.build.outputs.tag }}
+      ASSET_NAME: ${{ needs.build.outputs.asset_name }}
+      SKIP_R2: ${{ inputs.skip_r2 || false }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+      R2_BUCKET: ${{ secrets.R2_BUCKET }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: roundsense-release-dist
+          path: dist
+
+      - name: Verify versioned GitHub Release asset is reachable
+        run: |
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/${ASSET_NAME}"
+          curl -fsIL --retry 3 --retry-delay 2 "$url" >/dev/null
+
+      - name: Promote R2 stable latest.json
+        if: ${{ env.SKIP_R2 != 'true' }}
+        run: |
+          export AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID"
+          export AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY"
+          export AWS_DEFAULT_REGION=auto
+          aws s3 cp "dist/manifests/r2/latest.json" "s3://${R2_BUCKET}/releases/roundsense/latest.json" \
+            --endpoint-url "$R2_ENDPOINT" \
+            --content-type application/json \
+            --cache-control "public, max-age=300"
+
+      - name: Promote GitHub Release as latest
+        run: gh release edit "$RELEASE_TAG" --latest

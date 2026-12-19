@@ -46,8 +46,8 @@ HUD 在每回合冻结时间自动出现，开局后锁定当回合方案（买�
 > **运行要求**：Windows 10 / 11（64 位）与 Microsoft Edge WebView2 Runtime（Windows 11 默认自带）。  
 > **画面设置**：CS2 需要设为 **全屏窗口化（Fullscreen Windowed）** 或 **窗口模式**，外部透明叠层才能显示在游戏画面之上。
 
-1. 前往 [Releases 页面](https://github.com/Starfie1d1272/cs2-roundsense/releases/latest) 下载最新的 `RoundSense-win64-portable.zip`，完整解压到任意目录。
-2. 双击运行 `RoundSense.exe`，打开设置与预览窗口（内置运行时，无需安装 Node 或其他依赖）。
+1. 前往 [Releases 页面](https://github.com/Starfie1d1272/cs2-roundsense/releases/latest) 下载正式安装包 `RoundSense_<版本>_x64-setup.exe`（默认当前用户安装，无需管理员权限，后续联网启动自动检查并签名验证更新）。如需手动免安装分发，也可下载 `RoundSense-win64-portable.zip` 完整解压运行（便携版不参与自动更新）。
+2. 启动 RoundSense，打开设置与预览窗口（内置运行时，无需安装 Node 或其他依赖）。
 3. 在右侧 **「游戏集成与连接」** 中点击 **一键安装 GSI 配置**（自动扫描 Steam 库与安装清单；原路径失效会自动重新识别，仅在多个安装无法区分时才需手动选择；原有配置会自动备份）。
 4. 按习惯调整 HUD 位置、缩放、透明度和经济角色，修改即时生效并自动保存。
 5. 启动或重启 CS2 进入竞技模式即可。平时可直接关闭设置窗口让程序驻留系统托盘，右键托盘图标可退出。
@@ -155,11 +155,12 @@ pnpm lint
 pnpm typecheck
 pnpm test
 
-# 构建桌面端单文件 Sidecar
+# 构建桌面端单文件 Sidecar 并暂存 NSIS/便携版共享运行资源
 pnpm --filter @roundsense/desktop build:sidecar
+pnpm --filter @roundsense/desktop stage:resources
 
-# 在 Windows 上编译桌面宿主并打包便携 ZIP
-cargo build --release --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
+# 在 Windows 上编译 NSIS 安装包（正式更新需签名私钥）或打包便携 ZIP
+pnpm --filter @roundsense/desktop exec tauri build --bundles nsis
 pnpm --filter @roundsense/desktop package:win
 ```
 
