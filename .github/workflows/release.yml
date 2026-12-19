@@ -41,8 +41,11 @@ jobs:
       - name: Resolve release ref
         id: meta
         shell: pwsh
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          $tag = '${{ inputs.tag || github.ref_name }}'.Trim()
+          $tag = if ($env:INPUT_TAG) { $env:INPUT_TAG.Trim() } else { $env:REF_NAME.Trim() }
           if ($tag -notmatch '^v\d+\.\d+\.\d+$') {
             throw "Expected stable SemVer tag vX.Y.Z, got '$tag'"
           }
@@ -147,6 +150,22 @@ jobs:
           Copy-Item $setupExe (Join-Path $out $env:ASSET_NAME)
           Copy-Item $sigFile (Join-Path $out "$($env:ASSET_NAME).sig")
           Copy-Item $portableZip (Join-Path $out 'RoundSense-win64-portable.zip')
+          # Confirm signature matches the embedded pubkey key ID and binds the expected version.
+          $tauriConf = Get-Content 'apps/desktop/src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json
+          $pubDecoded = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($tauriConf.plugins.updater.pubkey.Trim()))
+          $pubKeyBytes = [System.Convert]::FromBase64String(($pubDecoded -split "`r?`n")[1].Trim())
+          $sigRaw = (Get-Content $sigFile -Raw).Trim()
+          $sigDecoded = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($sigRaw))
+          $sigLines = $sigDecoded -split "`r?`n"
+          $sigKeyBytes = [System.Convert]::FromBase64String($sigLines[1].Trim())
+          $pubKeyId = [System.BitConverter]::ToString($pubKeyBytes[2..9])
+          $sigKeyId = [System.BitConverter]::ToString($sigKeyBytes[2..9])
+          if ($pubKeyId -ne $sigKeyId) {
+            throw "Signature key ID ($sigKeyId) does not match embedded pubkey key ID ($pubKeyId)"
+          }
+          if ($sigDecoded -notmatch "(?m)^trusted comment:.*\tversion:$([regex]::Escape($env:RELEASE_VERSION))(?:\t|$)") {
+            throw "Signature trusted comment does not bind expected version:$($env:RELEASE_VERSION)"
+          }
           node scripts/gen-updater-manifest.mjs `
             --version $env:RELEASE_VERSION `
             --asset-name $env:ASSET_NAME `
@@ -209,9 +228,12 @@ jobs:
             --endpoint-url "$R2_ENDPOINT" \
             --content-type application/json \
             --cache-control "public, max-age=31536000, immutable"
-          aws s3 cp "${prefix}/${ASSET_NAME}" /tmp/r2-readback --endpoint-url "$R2_ENDPOINT"
-          cmp "dist/${ASSET_NAME}" /tmp/r2-readback
-          rm -f /tmp/r2-readback
+          for f in "${ASSET_NAME}" "${ASSET_NAME}.sig" "manifests/r2/latest.json"; do
+            remote_name="$(basename "$f")"
+            aws s3 cp "${prefix}/${remote_name}" /tmp/r2-readback --endpoint-url "$R2_ENDPOINT"
+            cmp "dist/${f}" /tmp/r2-readback
+            rm -f /tmp/r2-readback
+          done
 
       - name: Upload draft/non-latest GitHub Release assets
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
@@ -248,14 +270,32 @@ jobs:
           name: roundsense-release-dist
           path: dist
 
+      - name: Guard against non-monotonic latest promotion
+        run: |
+          current_latest="$(gh release view --json tagName --jq '.tagName' 2>/dev/null || true)"
+          if [ -n "$current_latest" ]; then
+            node -e '
+              const parse = (t) => t.replace(/^v/, "").split(".").map(Number);
+              const [a1, a2, a3] = parse(process.argv[1]);
+              const [b1, b2, b3] = parse(process.argv[2]);
+              const cmp = (a1 - b1) || (a2 - b2) || (a3 - b3);
+              if (cmp < 0) {
+                console.error(`Refusing to promote older tag ${process.argv[1]} over current latest ${process.argv[2]}`);
+                process.exit(1);
+              }
+            ' "$RELEASE_TAG" "$current_latest"
+          fi
+
       - name: Verify versioned GitHub Release asset is reachable
         run: |
           url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/${ASSET_NAME}"
           curl -fsIL --retry 3 --retry-delay 2 "$url" >/dev/null
 
-      - name: Promote R2 stable latest.json
+      - name: Verify versioned R2 mirror assets and promote R2 stable latest.json
         if: ${{ env.SKIP_R2 != 'true' }}
         run: |
+          curl -fsIL --retry 3 --retry-delay 2 "https://dakupdate.starfie1d.top/releases/roundsense/${RELEASE_TAG}/${ASSET_NAME}" >/dev/null
+          curl -fsIL --retry 3 --retry-delay 2 "https://dakupdate.starfie1d.top/releases/roundsense/${RELEASE_TAG}/${ASSET_NAME}.sig" >/dev/null
           export AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID"
           export AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY"
           export AWS_DEFAULT_REGION=auto
