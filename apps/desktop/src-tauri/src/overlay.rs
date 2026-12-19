@@ -261,6 +261,48 @@ fn find_cs2_window() -> Option<(Rect, f64)> {
     None
 }
 
+/// Checks whether any `cs2.exe` process is running (including minimized/loading windows).
+/// Returns `None` if process enumeration fails so callers can fail safe and defer updates.
+#[cfg(windows)]
+pub fn is_cs2_running() -> Option<bool> {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot == INVALID_HANDLE_VALUE || snapshot.is_null() {
+            return None;
+        }
+        let mut entry: PROCESSENTRY32W = core::mem::zeroed();
+        entry.dwSize = core::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut ok = Process32FirstW(snapshot, &mut entry);
+        let mut found = false;
+        while ok != 0 {
+            let end = entry
+                .szExeFile
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(entry.szExeFile.len());
+            let name = String::from_utf16_lossy(&entry.szExeFile[..end]);
+            if name.eq_ignore_ascii_case("cs2.exe") {
+                found = true;
+                break;
+            }
+            ok = Process32NextW(snapshot, &mut entry);
+        }
+        CloseHandle(snapshot);
+        Some(found)
+    }
+}
+
+#[cfg(not(windows))]
+pub fn is_cs2_running() -> Option<bool> {
+    Some(false)
+}
+
 #[cfg(windows)]
 fn set_overlay_visible(window: &WebviewWindow, visible: bool) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{

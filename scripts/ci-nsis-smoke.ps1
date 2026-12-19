@@ -1,23 +1,21 @@
 $ErrorActionPreference = 'Stop'
 
 # CI-only NSIS installer & real n -> n+1 auto-update smoke test.
-# Generates an ephemeral minisign keypair inside the runner temp directory;
-# never reads or modifies production secrets or committed configs.
+# Uses the pinned workspace @tauri-apps/cli with an ephemeral minisign keypair generated
+# inside the runner temp directory; never reads or modifies production secrets.
 
 $repoRoot = (Get-Location).Path
 $workDir = Join-Path $env:TEMP 'roundsense-nsis-smoke'
 if (Test-Path $workDir) { Remove-Item -Recurse -Force $workDir }
 New-Item -ItemType Directory -Path $workDir | Out-Null
 
-$cliPrefix = Join-Path $workDir 'tauri-cli'
-New-Item -ItemType Directory -Path $cliPrefix | Out-Null
-Write-Host 'Installing @tauri-apps/cli@2 into temporary runner directory...'
-& npm install --prefix $cliPrefix --no-save --no-audit --no-fund '@tauri-apps/cli@2'
-if ($LASTEXITCODE -ne 0) { throw 'Failed to install @tauri-apps/cli' }
-$tauriBin = Join-Path $cliPrefix 'node_modules\.bin\tauri.cmd'
+$tauriCmd = Join-Path $repoRoot 'apps\desktop\node_modules\.bin\tauri.cmd'
+if (-not (Test-Path $tauriCmd)) {
+  throw "Pinned @tauri-apps/cli not found at $tauriCmd. Run pnpm install --frozen-lockfile first."
+}
 
 $keyFile = Join-Path $workDir 'ephemeral.key'
-& $tauriBin signer generate --ci -f -w $keyFile
+& $tauriCmd signer generate --ci -f -w $keyFile
 if ($LASTEXITCODE -ne 0) { throw 'Failed to generate ephemeral CI signing keypair' }
 $pubKey = (Get-Content "$keyFile.pub" -Raw).Trim()
 $env:TAURI_SIGNING_PRIVATE_KEY = (Get-Content $keyFile -Raw).Trim()
@@ -43,6 +41,7 @@ function Build-SignedInstaller {
     plugins = @{
       updater = @{
         pubkey = $pubKey
+        requireSignedVersion = $true
         endpoints = $Endpoints
         dangerousInsecureTransportProtocol = $true
         windows = @{
@@ -55,7 +54,7 @@ function Build-SignedInstaller {
 
   if (Test-Path $bundleDir) { Remove-Item -Recurse -Force $bundleDir }
   Write-Host "Building signed NSIS installer v$Version..."
-  & $tauriBin build --bundles nsis --config $cfgPath
+  & $tauriCmd build --bundles nsis --config $cfgPath
   if ($LASTEXITCODE -ne 0) { throw "tauri build failed for v$Version" }
 
   $outDir = Join-Path $workDir $OutSubdir
@@ -99,6 +98,20 @@ function Wait-ForHealthAndWindow {
     Start-Sleep -Milliseconds 250
   }
   if (-not $ready) { throw 'Timed out waiting for RoundSense /health' }
+
+  $windowReady = $false
+  while ((Get-Date) -lt $deadline) {
+    $proc = Get-Process -Name 'RoundSense' -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($proc) {
+      $proc.Refresh()
+      if ($proc.MainWindowHandle -ne [IntPtr]::Zero) {
+        $windowReady = $true
+        break
+      }
+    }
+    Start-Sleep -Milliseconds 250
+  }
+  if (-not $windowReady) { throw 'Timed out waiting for RoundSense main settings window handle' }
 }
 
 function Start-MockUpdateServer {
@@ -160,7 +173,17 @@ server.listen(port, '127.0.0.1');
   return $srv
 }
 
+function Read-UpdaterLogTail {
+  param([string]$LogPath, [int]$FromLine = 0)
+  if (-not (Test-Path $LogPath)) { return '' }
+  $lines = @(Get-Content $LogPath)
+  if ($lines.Count -le $FromLine) { return '' }
+  return ($lines[$FromLine..($lines.Count - 1)] -join "`n")
+}
+
 $mockProc = $null
+$instDir = Join-Path $env:LOCALAPPDATA 'RoundSense'
+$updaterLog = Join-Path $instDir 'logs\updater.log'
 try {
   Push-Location (Join-Path $repoRoot 'apps\desktop\src-tauri')
   $v2 = Build-SignedInstaller -Version '0.1.4' -Endpoints @("http://127.0.0.1:$livePort/latest.json") -OutSubdir 'v2'
@@ -170,12 +193,11 @@ try {
   # Restore original sidecar bundle after building CI smoke installers.
   Set-Content -Path $sidecarScript -Value $originalSidecar -NoNewline
 
-  # 1. Silent per-user install (no admin required) of v0.1.3
+  # 1. Silent per-user install of v0.1.3
   Write-Host "Installing $($v1.ExeName) per-user silently..."
   $inst = Start-Process -FilePath $v1.ExePath -ArgumentList @('/S') -PassThru -Wait
   if ($inst.ExitCode -ne 0) { throw "NSIS install of v0.1.3 failed with exit code $($inst.ExitCode)" }
 
-  $instDir = Join-Path $env:LOCALAPPDATA 'RoundSense'
   $installedExe = Join-Path $instDir 'RoundSense.exe'
   $uninstaller = Join-Path $instDir 'uninstall.exe'
   $installedSidecar = Join-Path $instDir 'sidecar\roundsense-server.mjs'
@@ -200,22 +222,28 @@ try {
     throw 'Installed sidecar does not match v0.1.3 build marker'
   }
 
-  # 2. Seed user data and record hashes to verify preservation across upgrade and uninstall.
+  # 2. Seed user data and record hashes.
   $settingsPath = Join-Path $instDir 'hud-settings.json'
   $tokenPath = Join-Path $instDir 'gsi-token'
   Set-Content -Path $settingsPath -Value '{"awpPriority":"PREFER","position":"lower-left","scale":1.1,"opacity":0.8}' -Encoding UTF8 -NoNewline
   Set-Content -Path $tokenPath -Value 'ci-smoke-gsi-token-0163' -Encoding UTF8 -NoNewline
   $settingsHashBefore = (Get-FileHash $settingsPath -Algorithm SHA256).Hash
   $tokenHashBefore = (Get-FileHash $tokenPath -Algorithm SHA256).Hash
+  if (Test-Path $updaterLog) { Remove-Item -Force $updaterLog }
 
-  # 3. Offline / all endpoints unreachable: app enters normal local startup within finite time.
+  # 3. Offline / all endpoints unreachable: enters normal startup cleanly within 5s budget + sidecar start.
   Write-Host 'Verifying offline startup fallback (all endpoints down)...'
-  $proc = Start-Process -FilePath $installedExe -PassThru
+  $null = Start-Process -FilePath $installedExe -PassThru
   Wait-ForHealthAndWindow -TimeoutSec 20
+  $offlineLog = Read-UpdaterLogTail -LogPath $updaterLog
+  if ($offlineLog -notmatch 'stage=check' -or $offlineLog -match 'stage=install') {
+    throw "Unexpected offline updater.log:`n$offlineLog"
+  }
   Stop-RoundSenseAndWait
 
-  # 4. Tampered signature: updater must reject and keep v0.1.3.
+  # 4. Tampered signature: verify rejection logged and installer never launched.
   Write-Host 'Verifying tampered signature rejection...'
+  $lineMark = if (Test-Path $updaterLog) { @(Get-Content $updaterLog).Count } else { 0 }
   $badManifest = @{
     version = '0.1.4'
     pub_date = '2026-12-19T00:00:00Z'
@@ -227,9 +255,12 @@ try {
     }
   } | ConvertTo-Json -Depth 6
   $mockProc = Start-MockUpdateServer -Port $livePort -ManifestJson $badManifest -BinaryPath $v2.ExePath
-  Start-Sleep -Milliseconds 500
-  $proc = Start-Process -FilePath $installedExe -PassThru
-  Wait-ForHealthAndWindow -TimeoutSec 20
+  $null = Start-Process -FilePath $installedExe -PassThru
+  Wait-ForHealthAndWindow -TimeoutSec 25
+  $tamperLog = Read-UpdaterLogTail -LogPath $updaterLog -FromLine $lineMark
+  if ($tamperLog -notmatch 'stage=verify failed' -or $tamperLog -match 'stage=install') {
+    throw "Tampered signature was not rejected at verify stage:`n$tamperLog"
+  }
   if ((Get-Content $installedSidecar -Raw) -notmatch 'roundsense-ci-build: v0\.1\.3') {
     throw 'Tampered signature must NOT upgrade sidecar'
   }
@@ -237,8 +268,9 @@ try {
   Stop-Process -Id $mockProc.Id -Force -ErrorAction SilentlyContinue
   $mockProc = $null
 
-  # 5. Same-version manifest: must NOT reinstall.
+  # 5. Same-version manifest: confirm up_to_date logged and installer never launched.
   Write-Host 'Verifying same-version rejection...'
+  $lineMark = if (Test-Path $updaterLog) { @(Get-Content $updaterLog).Count } else { 0 }
   $sameManifest = @{
     version = '0.1.3'
     pub_date = '2026-12-19T00:00:00Z'
@@ -250,15 +282,19 @@ try {
     }
   } | ConvertTo-Json -Depth 6
   $mockProc = Start-MockUpdateServer -Port $livePort -ManifestJson $sameManifest -BinaryPath $v1.ExePath
-  Start-Sleep -Milliseconds 500
-  $proc = Start-Process -FilePath $installedExe -PassThru
+  $null = Start-Process -FilePath $installedExe -PassThru
   Wait-ForHealthAndWindow -TimeoutSec 20
+  $sameLog = Read-UpdaterLogTail -LogPath $updaterLog -FromLine $lineMark
+  if ($sameLog -notmatch 'up_to_date' -or $sameLog -match 'stage=install') {
+    throw "Same-version manifest did not cleanly report up_to_date without installing:`n$sameLog"
+  }
   Stop-RoundSenseAndWait
   Stop-Process -Id $mockProc.Id -Force -ErrorAction SilentlyContinue
   $mockProc = $null
 
   # 6. Real n -> n+1 update via fallback endpoint (49199 dead -> 49200 alive).
   Write-Host 'Verifying real n -> n+1 upgrade (v0.1.3 -> v0.1.4) with primary endpoint down...'
+  $lineMark = if (Test-Path $updaterLog) { @(Get-Content $updaterLog).Count } else { 0 }
   $validManifest = @{
     version = '0.1.4'
     pub_date = '2026-12-19T00:00:00Z'
@@ -270,7 +306,6 @@ try {
     }
   } | ConvertTo-Json -Depth 6
   $mockProc = Start-MockUpdateServer -Port $livePort -ManifestJson $validManifest -BinaryPath $v2.ExePath
-  Start-Sleep -Milliseconds 500
   $null = Start-Process -FilePath $installedExe -PassThru
 
   $upgraded = $false
@@ -286,42 +321,30 @@ try {
     Start-Sleep -Milliseconds 500
   }
   if (-not $upgraded) {
-    $updaterLog = Join-Path $instDir 'logs\updater.log'
-    if (Test-Path $updaterLog) {
-      Write-Host '=== updater.log ==='
-      Get-Content $updaterLog
-    }
+    Write-Host '=== updater.log ==='
+    if (Test-Path $updaterLog) { Get-Content $updaterLog }
+    Write-Host '=== mock-server.out.log ==='
     $mockOut = Join-Path $workDir 'mock-server.out.log'
-    if (Test-Path $mockOut) {
-      Write-Host '=== mock-server.out.log ==='
-      Get-Content $mockOut
-    }
+    if (Test-Path $mockOut) { Get-Content $mockOut }
+    Write-Host '=== mock-server.err.log ==='
     $mockErr = Join-Path $workDir 'mock-server.err.log'
-    if (Test-Path $mockErr) {
-      Write-Host '=== mock-server.err.log ==='
-      Get-Content $mockErr
-    }
-    $log = Join-Path $instDir 'logs\sidecar.log'
-    if (Test-Path $log) {
-      Write-Host '=== sidecar.log ==='
-      Get-Content $log
-    }
+    if (Test-Path $mockErr) { Get-Content $mockErr }
     throw 'Timed out waiting for NSIS updater to replace sidecar with v0.1.4'
   }
 
-  # Wait for the new v0.1.4 instance to finish launching and serve /health.
   Wait-ForHealthAndWindow -TimeoutSec 30
+  $upgradeLog = Read-UpdaterLogTail -LogPath $updaterLog -FromLine $lineMark
+  if ($upgradeLog -notmatch 'stage=install launching installer version=0\.1\.4') {
+    throw "Missing install stage evidence in updater.log:`n$upgradeLog"
+  }
   $settingsHashAfter = (Get-FileHash $settingsPath -Algorithm SHA256).Hash
   $tokenHashAfter = (Get-FileHash $tokenPath -Algorithm SHA256).Hash
   if ($settingsHashAfter -ne $settingsHashBefore -or $tokenHashAfter -ne $tokenHashBefore) {
     throw 'User data (hud-settings.json or gsi-token) changed during n -> n+1 upgrade!'
   }
   Write-Host "Real n -> n+1 upgrade verified: sidecar replaced with v0.1.4, user data preserved (settings=$settingsHashAfter, token=$tokenHashAfter)."
-  $updaterLog = Join-Path $instDir 'logs\updater.log'
-  if (Test-Path $updaterLog) {
-    Write-Host '=== updater.log (evidence) ==='
-    Get-Content $updaterLog
-  }
+  Write-Host '=== updater.log (evidence) ==='
+  Get-Content $updaterLog
 
   Stop-RoundSenseAndWait
   Stop-Process -Id $mockProc.Id -Force -ErrorAction SilentlyContinue
@@ -340,7 +363,7 @@ try {
       (Get-FileHash $tokenPath -Algorithm SHA256).Hash -ne $tokenHashBefore) {
     throw 'User data hashes changed after uninstall!'
   }
-  Write-Host 'NSIS install, offline fallback, tamper rejection, same-version guard, real n -> n+1 upgrade, and uninstall checks all passed!'
+  Write-Host 'NSIS smoke qualification passed!'
 } finally {
   Set-Content -Path $sidecarScript -Value $originalSidecar -NoNewline
   if ($mockProc -and -not $mockProc.HasExited) {

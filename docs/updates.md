@@ -41,22 +41,15 @@ node scripts/gen-updater-manifest.mjs \
 - `dist/manifests/github/latest.json` points strictly to the GitHub Release asset URL (never back to R2).
 - Both share the exact same `.sig` signature string.
 
-## Production Signing Setup (One-Time Maintainer Action)
+## Production Signing Configuration
 
-> **Status**: `plugins.updater.pubkey` in `apps/desktop/src-tauri/tauri.conf.json` is currently
-> intentionally empty (`""`) because `TAURI_SIGNING_PRIVATE_KEY` has not yet been provisioned in
-> GitHub Actions secrets. While empty, the updater **fails closed** and never executes unverified files.
-
-1. Generate a dedicated RoundSense signing keypair (keep offline backup of the private key and password):
-   ```bash
-   pnpm dlx @tauri-apps/cli@2 signer generate -w ~/.tauri/roundsense.key
-   ```
-2. Store the **private key** and optional password in GitHub Actions Secrets:
-   - `TAURI_SIGNING_PRIVATE_KEY`
-   - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`
-3. Put the **public key** string into `apps/desktop/src-tauri/tauri.conf.json` under
-   `plugins.updater.pubkey`.
-4. Never commit private keys, test keys, or passwords to the repository or PR CI.
+- **Public key**: Committed in `apps/desktop/src-tauri/tauri.conf.json` under `plugins.updater.pubkey`
+  with `"requireSignedVersion": true` (enforced by pinned `@tauri-apps/cli@2.13.1`).
+- **Private key**: Stored in GitHub Actions Environment **`release`** as secret
+  `TAURI_SIGNING_PRIVATE_KEY`. The `release` environment is restricted via custom deployment branch
+  policies to `branch: main` and `tag: v*` so pull request workflows cannot access the signing key.
+- **Offline backup**: Keep a recoverable offline backup of `~/.tauri/roundsense.key` (mode `0600`).
+  Never commit private keys, test keys, or passwords to the repository or PR CI.
 
 ## Release Promotion Order
 

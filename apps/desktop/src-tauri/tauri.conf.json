@@ -67,7 +67,8 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDhFNDA2RjkyQTZGMkVFMjcKUldRbjd2S21rbTlBamdmOUxNK2w4b0Z0Q3FDd2Q3U2YvcFF6UlJ2cFFKMCtXeWhCR3M5bllZSksK",
+      "requireSignedVersion": true,
       "endpoints": [
         "https://dakupdate.starfie1d.top/releases/roundsense/latest.json",
         "https://github.com/Starfie1d1272/cs2-roundsense/releases/latest/download/latest.json"

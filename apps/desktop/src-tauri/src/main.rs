@@ -15,8 +15,9 @@ use tauri::{
 };
 use tauri_plugin_dialog::DialogExt;
 use updater::{
-    cancel_update, get_update_status, is_eligible_for_auto_update, is_managed_install,
-    retry_update_check, spawn_background_update_loop, spawn_startup_update_flow, UpdaterState,
+    cancel_update, get_update_status, handle_splash_close_requested, is_eligible_for_auto_update,
+    is_managed_install, retry_update_check, spawn_background_update_loop,
+    spawn_startup_update_flow, UpdaterState, SPLASH_WINDOW_LABEL,
 };
 
 fn show_fatal_error(message: &str) {
@@ -164,6 +165,15 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+pub fn recover_normal_app(app: &AppHandle) {
+    if let Err(err) = start_normal_app(app) {
+        show_fatal_error(&err);
+        app.state::<UpdaterState>().mark_allow_exit();
+        app.state::<SidecarState>().stop();
+        std::process::exit(1);
+    }
+}
+
 fn start_normal_app(app: &AppHandle) -> Result<(), String> {
     app.state::<SidecarState>().ensure_started()?;
 
@@ -208,7 +218,7 @@ fn start_normal_app(app: &AppHandle) -> Result<(), String> {
     setup_tray(app).map_err(|e| format!("创建系统托盘失败: {e}"))?;
     spawn_tracker(app.clone());
     app.state::<UpdaterState>().mark_normal_app_started();
-    spawn_background_update_loop(app.clone());
+    spawn_background_update_loop(app.clone(), recover_normal_app);
     Ok(())
 }
 
@@ -254,10 +264,13 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if window.label() == "settings" {
-                if let WindowEvent::CloseRequested { api, .. } = event {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "settings" {
                     api.prevent_close();
                     let _ = window.hide();
+                } else if window.label() == SPLASH_WINDOW_LABEL {
+                    api.prevent_close();
+                    handle_splash_close_requested(window.app_handle());
                 }
             }
         })

@@ -30,6 +30,7 @@ jobs:
             rust:
               - 'apps/desktop/src-tauri/**'
               - 'apps/desktop/package.json'
+              - 'pnpm-lock.yaml'
               - 'scripts/build-desktop-sidecar.mjs'
               - 'scripts/stage-desktop-resources.mjs'
               - '.node-version'
@@ -59,7 +60,7 @@ jobs:
   # `.github/workflows/desktop-qualification.yml` (workflow_dispatch / release tags).
   desktop-rust-test:
     needs: changes
-    if: always() && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.rust == 'true')
+    if: ${{ github.event_name == 'workflow_dispatch' || (needs.changes.result == 'success' && needs.changes.outputs.rust == 'true') }}
     runs-on: windows-latest
     timeout-minutes: 8
     steps:

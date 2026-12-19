@@ -8,6 +8,7 @@
     "package:win": "node ../../scripts/package-windows-portable.mjs"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "2.13.1",
     "esbuild": "^0.28.2"
   }
 }
