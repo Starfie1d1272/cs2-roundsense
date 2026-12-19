@@ -226,7 +226,8 @@ fn foreground_cs2() -> Option<(Rect, f64)> {
 /// On-demand lookup of a visible non-minimized CS2 window for Settings preview.
 #[cfg(windows)]
 fn find_cs2_window() -> Option<(Rect, f64)> {
-    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
+    use windows_sys::core::BOOL;
+    use windows_sys::Win32::Foundation::{HWND, LPARAM};
     use windows_sys::Win32::UI::WindowsAndMessaging::EnumWindows;
 
     unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
