@@ -119,6 +119,7 @@ const binPath = process.argv[4];
 const binName = process.argv[5];
 const server = createServer(async (req, res) => {
   try {
+    console.log(req.method, req.url);
     if (req.url === '/latest.json') {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(manifest);
@@ -285,8 +286,26 @@ try {
     Start-Sleep -Milliseconds 500
   }
   if (-not $upgraded) {
+    $updaterLog = Join-Path $instDir 'logs\updater.log'
+    if (Test-Path $updaterLog) {
+      Write-Host '=== updater.log ==='
+      Get-Content $updaterLog
+    }
+    $mockOut = Join-Path $workDir 'mock-server.out.log'
+    if (Test-Path $mockOut) {
+      Write-Host '=== mock-server.out.log ==='
+      Get-Content $mockOut
+    }
+    $mockErr = Join-Path $workDir 'mock-server.err.log'
+    if (Test-Path $mockErr) {
+      Write-Host '=== mock-server.err.log ==='
+      Get-Content $mockErr
+    }
     $log = Join-Path $instDir 'logs\sidecar.log'
-    if (Test-Path $log) { Get-Content $log }
+    if (Test-Path $log) {
+      Write-Host '=== sidecar.log ==='
+      Get-Content $log
+    }
     throw 'Timed out waiting for NSIS updater to replace sidecar with v0.1.4'
   }
 
@@ -298,6 +317,11 @@ try {
     throw 'User data (hud-settings.json or gsi-token) changed during n -> n+1 upgrade!'
   }
   Write-Host "Real n -> n+1 upgrade verified: sidecar replaced with v0.1.4, user data preserved (settings=$settingsHashAfter, token=$tokenHashAfter)."
+  $updaterLog = Join-Path $instDir 'logs\updater.log'
+  if (Test-Path $updaterLog) {
+    Write-Host '=== updater.log (evidence) ==='
+    Get-Content $updaterLog
+  }
 
   Stop-RoundSenseAndWait
   Stop-Process -Id $mockProc.Id -Force -ErrorAction SilentlyContinue

@@ -1,7 +1,8 @@
-use crate::sidecar::SidecarState;
+use crate::sidecar::{logs_dir, SidecarState};
 use semver::Version;
 use serde::Serialize;
 use std::{
+    fs::{self, OpenOptions},
     io::{Read, Write},
     net::{SocketAddr, TcpStream},
     path::Path,
@@ -9,7 +10,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_updater::{Update, UpdaterExt};
@@ -23,7 +24,27 @@ const DEFERRED_RETRY_INTERVAL: Duration = Duration::from_secs(60);
 const SNAPSHOT_ADDR: &str = "127.0.0.1:3100";
 const PORTABLE_MARKER_FILE: &str = "portable.marker";
 const UNINSTALLER_FILE: &str = "uninstall.exe";
+const MAX_UPDATER_LOG_BYTES: u64 = 1024 * 1024;
 pub const SPLASH_WINDOW_LABEL: &str = "updater-splash";
+
+fn log_updater(message: &str) {
+    let dir = logs_dir();
+    let _ = fs::create_dir_all(&dir);
+    let path = dir.join("updater.log");
+    if fs::metadata(&path)
+        .map(|m| m.len() > MAX_UPDATER_LOG_BYTES)
+        .unwrap_or(false)
+    {
+        let _ = fs::write(&path, b"");
+    }
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(file, "[{ts}] {message}");
+    }
+}
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -421,6 +442,7 @@ pub fn is_eligible_for_auto_update(app: &AppHandle) -> bool {
 /// Stops the Node sidecar (killing process and releasing Job Object/PID/ports), removes the
 /// tray icon, and destroys all open windows so `CloseRequested` cannot block exit.
 pub fn prepare_for_exit(app: &AppHandle) {
+    log_updater("on_before_exit: stopping sidecar, removing tray, destroying windows");
     app.state::<UpdaterState>().mark_allow_exit();
     app.state::<SidecarState>().stop();
     let _ = app.remove_tray_by_id("main-tray");
@@ -487,7 +509,9 @@ async fn check_endpoints_with_budget(app: &AppHandle, budget: Duration) -> Check
         {
             Ok(u) => u,
             Err(err) => {
-                let classified = classify_updater_error(&err.to_string());
+                let raw = err.to_string();
+                log_updater(&format!("build updater failed for {endpoint}: {raw}"));
+                let classified = classify_updater_error(&raw);
                 last_error = Some(merge_error(last_error, classified));
                 continue;
             }
@@ -497,22 +521,34 @@ async fn check_endpoints_with_budget(app: &AppHandle, budget: Duration) -> Check
         match result {
             Ok(Ok(Some(update))) => {
                 if !is_strictly_newer(&current, &update.version) {
+                    log_updater(&format!(
+                        "ignoring non-newer/prerelease candidate {} (current={current}) from {endpoint}",
+                        update.version
+                    ));
                     // Defense-in-depth: ignore same-version, downgrade, or prerelease candidates.
                     return CheckOutcome::UpToDate;
                 }
+                log_updater(&format!(
+                    "update available: {} (current={current}) from {endpoint}",
+                    update.version
+                ));
                 return CheckOutcome::Available {
                     endpoint,
                     version: update.version,
                 };
             }
             Ok(Ok(None)) => {
+                log_updater(&format!("up-to-date (current={current}) from {endpoint}"));
                 return CheckOutcome::UpToDate;
             }
             Ok(Err(err)) => {
-                let classified = classify_updater_error(&err.to_string());
+                let raw = err.to_string();
+                log_updater(&format!("check failed for {endpoint}: {raw}"));
+                let classified = classify_updater_error(&raw);
                 last_error = Some(merge_error(last_error, classified));
             }
             Err(_elapsed) => {
+                log_updater(&format!("check timed out for {endpoint}"));
                 last_error = Some(merge_error(
                     last_error,
                     (
@@ -664,15 +700,24 @@ async fn download_update_from_endpoint(
     }
 
     match result.unwrap() {
-        Ok(bytes) => DownloadOutcome::Ready(update, bytes),
+        Ok(bytes) => {
+            log_updater(&format!(
+                "downloaded and verified {} bytes for v{expected_version}",
+                bytes.len()
+            ));
+            DownloadOutcome::Ready(update, bytes)
+        }
         Err(err) => {
-            let (phase, msg) = classify_updater_error(&err.to_string());
+            let raw = err.to_string();
+            log_updater(&format!("download/verify failed for v{expected_version}: {raw}"));
+            let (phase, msg) = classify_updater_error(&raw);
             DownloadOutcome::Failed(phase, msg)
         }
     }
 }
 
 fn apply_install(app: &AppHandle, update: Update, bytes: Vec<u8>) -> Result<(), String> {
+    log_updater(&format!("invoking installer for v{}", update.version));
     let state = app.state::<UpdaterState>();
     state.set_status(|s| {
         s.phase = UpdatePhase::Installing;
@@ -680,7 +725,11 @@ fn apply_install(app: &AppHandle, update: Update, bytes: Vec<u8>) -> Result<(), 
         s.can_retry = false;
         s.message = format!("正在安装 RoundSense v{} 并重启…", update.version);
     });
-    update.install(bytes).map_err(|e| e.to_string())
+    update.install(bytes).map_err(|e| {
+        let raw = e.to_string();
+        log_updater(&format!("installer invocation failed: {raw}"));
+        raw
+    })
 }
 
 /// Runs the startup update check BEFORE the Node sidecar starts.
