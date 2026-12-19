@@ -166,6 +166,11 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
 }
 
 pub fn recover_normal_app(app: &AppHandle) {
+    for label in ["overlay", "settings", SPLASH_WINDOW_LABEL] {
+        if let Some(win) = app.get_webview_window(label) {
+            let _ = win.destroy();
+        }
+    }
     if let Err(err) = start_normal_app(app) {
         show_fatal_error(&err);
         app.state::<UpdaterState>().mark_allow_exit();
