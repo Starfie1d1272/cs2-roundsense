@@ -215,6 +215,8 @@ jobs:
           export AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID"
           export AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY"
           export AWS_DEFAULT_REGION=auto
+          export AWS_REQUEST_CHECKSUM_CALCULATION=when_required
+          export AWS_RESPONSE_CHECKSUM_VALIDATION=when_required
           prefix="s3://${R2_BUCKET}/releases/roundsense/${RELEASE_TAG}"
           aws s3 cp "dist/${ASSET_NAME}" "${prefix}/${ASSET_NAME}" \
             --endpoint-url "$R2_ENDPOINT" \
@@ -299,6 +301,8 @@ jobs:
           export AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID"
           export AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY"
           export AWS_DEFAULT_REGION=auto
+          export AWS_REQUEST_CHECKSUM_CALCULATION=when_required
+          export AWS_RESPONSE_CHECKSUM_VALIDATION=when_required
           aws s3 cp "dist/manifests/r2/latest.json" "s3://${R2_BUCKET}/releases/roundsense/latest.json" \
             --endpoint-url "$R2_ENDPOINT" \
             --content-type application/json \
