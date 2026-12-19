@@ -6,6 +6,19 @@
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-19
+
+### 新增
+
+- **Windows 免管理员安装版与自动更新**：新增基于 Tauri v2 官方 NSIS（`currentUser`）的安装包与 `tauri-plugin-updater` 签名自动更新，支持 R2 主源与 GitHub 备用源回退、绑定签名的版本校验（`requireSignedVersion: true`）以及独立的本地启动更新页。手动便携 ZIP 仍保持不自动更新（通过 `portable.marker` 区分）。
+- **对局安全与交接保护**：启动与后台共用安装门禁，仅在未检测到 `cs2.exe` 且 sidecar 无在途设置/GSI 写入时执行覆盖安装；交接前停止 sidecar 并释放端口，失败时恢复旧版可用界面，并记录结构化更新日志（`%LOCALAPPDATA%\RoundSense\logs\updater.log`）。
+- **正式签名发布链路**：新增受保护的 `release` workflow，按 tag 与提交 SHA 校验后单次构建并回读验证 R2 与 GitHub 版本化资产，再串行推广 `latest.json`。
+
+### 调整
+
+- 升级 GitHub Actions（消除 Node 20 弃用警告）、JS/Node/pnpm 工具链依赖与 Rust crate（含 `windows-sys` 0.101 适配）。
+- 拆分 PR 快速 CI 与 Windows 全量 NSIS 资格验收 workflow。
+
 ## [0.1.3] - 2026-12-08
 
 ### 修复
@@ -53,7 +66,8 @@
 - **一键安装 CS2 GSI 配置**：自动发现 Steam / CS2 目录，备份原有配置并写入本地只读 GSI 配置（`127.0.0.1:3001`）。
 - **Windows 便携桌面包**：基于 Tauri v2 的单实例桌面宿主，内置 Node Sidecar，支持系统托盘驻留、鼠标穿透叠层及退出时自动回收后台进程。
 
-[Unreleased]: https://github.com/Starfie1d1272/cs2-roundsense/compare/v0.1.3...HEAD
+[Unreleased]: https://github.com/Starfie1d1272/cs2-roundsense/compare/v0.1.4...HEAD
+[0.1.4]: https://github.com/Starfie1d1272/cs2-roundsense/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/Starfie1d1272/cs2-roundsense/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/Starfie1d1272/cs2-roundsense/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/Starfie1d1272/cs2-roundsense/compare/v0.1.0...v0.1.1

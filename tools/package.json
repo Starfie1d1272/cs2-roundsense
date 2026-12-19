@@ -8,10 +8,10 @@
   },
   "dependencies": {
     "@roundsense/economy-advisor": "workspace:*",
-    "cs2-demo-format": "^5.0.0",
+    "cs2-demo-format": "^5.0.2",
     "jszip": "^3.10.2"
   },
   "devDependencies": {
-    "tsx": "^4.23.15"
+    "tsx": "^4.23.16"
   }
 }
