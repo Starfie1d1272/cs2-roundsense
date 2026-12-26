@@ -8,7 +8,7 @@
     "hud": "tsx src/hud/index.ts"
   },
   "dependencies": {
-    "@cs2-toolkit/gsi": "0.1.1",
+    "@cs2-toolkit/gsi": "1.0.0",
     "@roundsense/c4-estimator": "workspace:*",
     "@roundsense/economy-advisor": "workspace:*",
     "@roundsense/shared-types": "workspace:*"
