@@ -15,17 +15,24 @@ permissions:
 
 jobs:
   changes:
-    if: github.event_name == 'pull_request'
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions:
+      contents: read
       pull-requests: read
     outputs:
       rust: ${{ steps.filter.outputs.rust }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'push'
+        with:
+          fetch-depth: 2
+          persist-credentials: false
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
         with:
+          base: main
           filters: |
             rust:
               - 'apps/desktop/src-tauri/**'
@@ -35,6 +42,7 @@ jobs:
               - 'scripts/stage-desktop-resources.mjs'
               - '.node-version'
               - '.github/workflows/ci.yml'
+              - '.github/workflows/release.yml'
 
   verify:
     runs-on: ubuntu-latest
